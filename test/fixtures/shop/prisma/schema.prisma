@@ -1,0 +1,27 @@
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum OrderStatus {
+  pending
+  paid
+  shipped
+  cancelled
+}
+
+model Order {
+  id        String      @id @default(cuid())
+  name      String
+  phone     String
+  address   String
+  status    OrderStatus @default(pending)
+  items     Item[]
+  createdAt DateTime    @default(now())
+}
+
+model Item {
+  id      String @id
+  orderId String
+  order   Order  @relation(fields: [orderId], references: [id])
+}

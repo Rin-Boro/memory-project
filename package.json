@@ -1,0 +1,55 @@
+{
+  "name": "memory-project",
+  "version": "0.1.0",
+  "description": "Project memory you don't have to write: decisions, TODOs with deadlines, git history and product flows, shown as a graph.",
+  "type": "module",
+  "bin": {
+    "memory-project": "dist/cli.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json && node scripts/copy-viewer.mjs",
+    "dev": "tsc -p tsconfig.json --watch",
+    "test": "vitest run",
+    "prepublishOnly": "npm run build && npm test",
+    "lint": "eslint .",
+    "format": "prettier --write src test"
+  },
+  "keywords": [
+    "cli",
+    "knowledge-graph",
+    "decisions",
+    "adr",
+    "todo",
+    "git",
+    "documentation",
+    "living-documentation",
+    "graph",
+    "prisma",
+    "nextjs",
+    "pii",
+    "ai-agents"
+  ],
+  "license": "MIT",
+  "dependencies": {
+    "cac": "^7.1.1",
+    "force-graph": "^1.52.1",
+    "picocolors": "^1.1.1",
+    "picomatch": "^4.0.7",
+    "typescript": "^5.9.3"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/node": "^26.6.12",
+    "@types/picomatch": "^4.0.3",
+    "eslint": "^10.17.0",
+    "prettier": "^3.10.3",
+    "typescript-eslint": "^8.76.0",
+    "vitest": "^5.1.2"
+  }
+}

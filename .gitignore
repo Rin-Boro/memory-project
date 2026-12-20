@@ -1,0 +1,7 @@
+node_modules
+dist
+.memory-project
+.env
+*.html
+!src/viewer/*.html
+out
