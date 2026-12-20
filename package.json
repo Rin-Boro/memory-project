@@ -3,6 +3,12 @@
   "version": "0.1.0",
   "description": "Project memory you don't have to write: decisions, TODOs with deadlines, git history and product flows, shown as a graph.",
   "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Rin-Boro/memory-project.git"
+  },
+  "homepage": "https://github.com/Rin-Boro/memory-project#readme",
+  "bugs": "https://github.com/Rin-Boro/memory-project/issues",
   "bin": {
     "memory-project": "dist/cli.js"
   },

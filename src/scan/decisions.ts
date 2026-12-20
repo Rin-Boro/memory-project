@@ -1,3 +1,4 @@
+import { checkAssumption } from './assumptions.js';
 import { readText, matcher, type Context } from '../context.js';
 import type { GraphBuilder, Status } from '../model.js';
 import { fileNode } from './imports.js';
@@ -11,6 +12,7 @@ export interface Decision {
   file: string;
   supersedes: string[];
   affects: string[];
+  assumes: string[];
   tags: string[];
   links: string[];
   summary: string;
@@ -85,6 +87,7 @@ export function parseDecision(file: string, text: string): Decision {
     file,
     supersedes: [...list(data.supersedes), ...supersedesInBody],
     affects: list(data.affects),
+    assumes: list(data.assumes),
     tags: list(data.tags),
     links: [...body.matchAll(/\[\[([^\]]+)\]\]/g)].map((m) => m[1].trim()),
     summary: (paragraphs[0] ?? '').slice(0, 400),
@@ -115,17 +118,27 @@ export function resolver(decisions: { slug: string; number?: string }[]) {
 export function addDecisions(g: GraphBuilder, ctx: Context, decisions: Decision[]) {
   const resolve = resolver(decisions);
   for (const d of decisions) {
-    const status: Status | undefined = d.status === 'superseded' || d.status === 'deprecated' ? 'warn' : undefined;
+    let status: Status | undefined = d.status === 'superseded' || d.status === 'deprecated' ? 'warn' : undefined;
+    let why = status ? d.status : undefined;
+    // assumptions only matter while the decision stands
+    const live = !['superseded', 'deprecated', 'rejected'].includes(d.status);
+    const checks = live ? d.assumes.map((a) => checkAssumption(ctx, a)) : [];
+    const broken = checks.find((c) => c.ok === false);
+    if (broken) {
+      status = 'bad';
+      why = `assumption no longer holds: ${broken.text}${broken.actual ? ` (now ${broken.actual})` : ''}`;
+    }
     g.node({
       id: `decision:${d.slug}`,
-      kind: 'decision',
+      kind: d.status === 'rejected' ? 'rejected' : 'decision',
+      checks: checks.length ? checks : undefined,
       layer: 'knowledge',
       label: d.number ? `${d.number} ${d.title}` : d.title,
       text: d.summary,
       file: d.file,
       line: 1,
       status,
-      why: status ? d.status : undefined,
+      why,
       meta: { status: d.status, ...(d.date ? { date: d.date } : {}) },
     });
   }
@@ -147,7 +160,7 @@ export function addDecisions(g: GraphBuilder, ctx: Context, decisions: Decision[
       const m = matcher(d.affects);
       const hits = ctx.files.filter(m);
       // a decision about files that are all gone is the first sign it no longer holds
-      if (!hits.length) {
+      if (!hits.length && g.get(id)?.status !== 'bad') {
         const node = g.get(id)!;
         node.status = 'bad';
         node.why = `affects ${d.affects.join(', ')}, but no file matches any more`;

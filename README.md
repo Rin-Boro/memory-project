@@ -7,7 +7,9 @@ npx memory-project              # what's in this project
 npx memory-project graph        # open the graph in the browser
 npx memory-project why src/cart.ts:42   # why is this line the way it is
 npx memory-project recap        # what changed since you were last here
-npx memory-project todo --check # fail when a TODO with a deadline has expired
+npx memory-project seen "TypeError: …"  # has this bug been fixed before
+npx memory-project rejected graphql     # was this tried and given up
+npx memory-project check        # everything broken, for CI
 ```
 
 [Читать на русском](README.ru.md)
@@ -43,9 +45,36 @@ A plain comment that gives a reason ("instead of toLocaleString, so the server a
 
 `recap` counts from your last recap in this project (or two weeks back the first time): commits and authors, added, removed and upgraded dependencies, new decisions, things tried and reverted, WHY/HACK/TODO comments added since, TODOs that have come due, the files that changed most, branches with work not in yours, uncommitted files. `--since 2w` or `--since 2026-11-01` for a window of your own.
 
+## Decisions that know when they're outdated
+
+A decision rests on assumptions. Write them so they can be checked, and `check` tells you when one stops holding:
+
+```yaml
+---
+title: Zustand instead of Redux
+status: accepted
+assumes:
+  - "!redux"                    # the package is not used
+  - "react >= 19"               # a dependency's version
+  - "files src/store/** < 10"   # the store stays small
+  - "lines src/store/** < 2000"
+  - "fewer than 5 people work on the frontend"   # anything else: shown to check by hand
+---
+```
+
+`check` fails on expired TODOs, decisions whose assumptions broke, decisions about files that are gone, and links to decisions that don't exist. `status: rejected` records what was tried and dropped; `rejected <words>` searches those together with `Rejected:` trailers, reverted commits and branches nobody touched for a month.
+
+## Has this happened before
+
+`seen` takes an error (or a piped test run) and looks for commits that fixed something like it: the error text in the message, the same words and names, the files and functions from the stack, plus WHY and HACK comments right above the line the stack points at. Every hit says why it matched: it's a lead, not a verdict.
+
+## Chesterton's fence
+
+`hook install` adds a pre-commit hook that warns when a commit deletes a WHY, HACK, DECISION or `@decision` comment, with who wrote it and when. A comment that only moved doesn't count. `--strict` blocks the commit instead; `hook uninstall` takes it out again. Works with husky.
+
 ## The graph
 
-Five layers you switch on and off: architecture, knowledge, product, data, states. Click a node to see its file and line, why it's flagged, and everything it's connected to. `graph --export graph.html` saves one self-contained file to share.
+Five layers you switch on and off: architecture, knowledge, product, data, states. Click a node to see its file and line, why it's flagged, its assumptions, and everything it's connected to. The slider at the bottom replays the history: press play and watch the project grow from its first commit. `graph --export graph.html` saves one self-contained file to share.
 
 Several repos at once: `npx memory-project graph ../web ../api`. A call the frontend makes is linked to the endpoint the other repo serves.
 

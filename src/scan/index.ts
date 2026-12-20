@@ -7,6 +7,7 @@ import { addDecisions, resolver, scanDecisions } from './decisions.js';
 import { addGit, scanGit } from './git.js';
 import { addImports, scanImports } from './imports.js';
 import { scanProduct, type ProductScan } from './product/index.js';
+import { addBirthdays } from './timeline.js';
 import { matchRoute } from './product/routes.js';
 
 export interface RepoSummary {
@@ -35,7 +36,8 @@ export interface ScanResult {
 
 async function scanRepo(
   root: string,
-  repo?: string,
+  repo: string | undefined,
+  opts: ScanOptions,
 ): Promise<{ g: GraphBuilder; ctx: Context; product: ProductScan; summary: RepoSummary }> {
   const ctx = await createContext(root);
   const g = new GraphBuilder(repo);
@@ -65,6 +67,7 @@ async function scanRepo(
   if (git?.truncated) g.notes.push('git: only the last 3000 commits were read');
 
   const product = scanProduct(g, ctx, imports);
+  if (opts.timeline) await addBirthdays(g, ctx, git);
 
   const { nodes } = g.build();
   const count = (k: string) => nodes.filter((n) => n.kind === k).length;
@@ -105,7 +108,12 @@ async function scanRepo(
   };
 }
 
-export async function scan(roots: string[]): Promise<ScanResult> {
+export interface ScanOptions {
+  // dates for the timeline: one blame per file with notes, the slow part of a scan
+  timeline?: boolean;
+}
+
+export async function scan(roots: string[], opts: ScanOptions = {}): Promise<ScanResult> {
   const started = Date.now();
   const abs = roots.map((r) => resolve(r));
   const workspace = abs.length > 1;
@@ -116,7 +124,7 @@ export async function scan(roots: string[]): Promise<ScanResult> {
     for (let i = 2; names.includes(n); i++) n = `${basename(r)}-${i}`;
     names.push(n);
   }
-  const results = await Promise.all(abs.map((r, i) => scanRepo(r, workspace ? names[i] : undefined)));
+  const results = await Promise.all(abs.map((r, i) => scanRepo(r, workspace ? names[i] : undefined, opts)));
 
   const nodes: GraphNode[] = [];
   const edges: GraphEdge[] = [];

@@ -262,6 +262,7 @@
         }
     }
     let ids = base;
+    if (state.until) ids = new Set([...ids].filter((x) => !byId.get(x).born || byId.get(x).born <= state.until));
     if (state.focus && state.selected)
       ids = new Set([...neighborhood(state.selected, state.depth)].filter((x) => base.has(x) || x === state.selected));
     if (state.hideIsolated) {
@@ -275,7 +276,7 @@
         }
       }
       ids = new Set(
-        [...ids].filter((x) => linked.has(x) || ['decision', 'todo', 'page'].includes(byId.get(x).kind) || x === state.selected),
+        [...ids].filter((x) => linked.has(x) || ['decision', 'rejected', 'question', 'todo', 'page'].includes(byId.get(x).kind) || x === state.selected),
       );
     }
     return ids;
@@ -283,6 +284,16 @@
 
   function refresh() {
     const ids = visibleSet();
+    // a node that appears grows out of a neighbour already on screen, not out of the middle
+    for (const id of ids) {
+      const n = byId.get(id);
+      if (n.x !== undefined) continue;
+      const near = (adj.get(id) || []).map((a) => byId.get(a.id)).find((m) => m.x !== undefined && ids.has(m.id));
+      if (near) {
+        n.x = near.x + (Math.random() - 0.5) * 20;
+        n.y = near.y + (Math.random() - 0.5) * 20;
+      }
+    }
     graph.graphData({
       nodes: nodes.filter((n) => ids.has(n.id)),
       links: links.filter((l) => ids.has(idOf(l.source)) && ids.has(idOf(l.target))),
@@ -417,6 +428,17 @@
       ${n.file ? `<div class="file">${esc(n.file)}${n.line ? `:${n.line}` : ''}</div>` : ''}
       ${n.why ? `<div class="why ${n.status === 'bad' ? 'bad' : ''}">${esc(whyOf(n))}</div>` : ''}
       ${n.text && n.text !== n.label ? `<div class="text">${esc(n.text)}</div>` : ''}
+      ${
+        n.checks
+          ? `<h2>${T('Assumptions', 'Допущения')}</h2><ul>${n.checks
+              .map(
+                (c) =>
+                  `<li style="cursor:default"><span style="color:${c.ok === false ? 'var(--bad)' : c.ok ? '#34d399' : 'var(--dim)'}">${c.ok === false ? '✗' : c.ok ? '✓' : '?'}</span>${esc(c.text)}<span class="muted">${c.actual ? ` · ${esc(c.actual)}` : c.ok === null ? ` · ${T('check by hand', 'проверить вручную')}` : ''}</span></li>`,
+              )
+              .join('')}</ul>`
+          : ''
+      }
+      ${n.file ? `<div class="muted" style="margin-top:6px;font-family:ui-monospace,Consolas,monospace;font-size:11px">npx memory-project why ${esc(n.file)}${n.line ? `:${n.line}` : ''}</div>` : ''}
       ${meta.length ? `<table>${meta.map(([k, v]) => `<tr><td>${esc(META[k] || k)}</td><td>${esc(v)}</td></tr>`).join('')}</table>` : ''}
       ${
         near.length
@@ -442,6 +464,54 @@
         setTimeout(() => m.x !== undefined && graph.centerAt(m.x, m.y, 500), 50);
       }),
     );
+  }
+
+  // ---------- timeline ----------
+  const days = [...new Set(nodes.map((n) => n.born).filter(Boolean))].sort();
+  if (days.length > 1) {
+    const box = document.getElementById('timeline');
+    const until = document.getElementById('until');
+    const when = document.getElementById('when');
+    const play = document.getElementById('play');
+    box.hidden = false;
+    until.max = String(days.length - 1);
+    until.value = until.max;
+    const fmt = (d) =>
+      new Date(`${d}T00:00:00`).toLocaleDateString(ru ? 'ru-RU' : 'en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+    const show = () => {
+      const i = Number(until.value);
+      state.until = i >= days.length - 1 ? null : days[i];
+      const shown = nodes.filter((n) => !state.until || !n.born || n.born <= state.until).length;
+      when.textContent = `${fmt(days[i])} · ${shown}`;
+      refresh();
+    };
+    until.addEventListener('input', show);
+    let timer = null;
+    const stop = () => {
+      clearInterval(timer);
+      timer = null;
+      play.textContent = '▶';
+    };
+    play.title = T('Play the history', 'Проиграть историю');
+    play.addEventListener('click', () => {
+      if (timer) return stop();
+      if (Number(until.value) >= days.length - 1) until.value = '0';
+      play.textContent = '❚❚';
+      // about fifteen seconds whatever the length of the history
+      const step = Math.max(1, Math.round(days.length / 90));
+      timer = setInterval(() => {
+        until.value = String(Math.min(days.length - 1, Number(until.value) + step));
+        show();
+        if (Number(until.value) >= days.length - 1) stop();
+      }, 160);
+    });
+    when.textContent = `${fmt(days[days.length - 1])} · ${nodes.length}`;
+    const at = /until=([\d-]+)/.exec(location.hash);
+    if (at) {
+      const i = days.findIndex((d) => d > at[1]);
+      until.value = String(i < 0 ? days.length - 1 : Math.max(0, i - 1));
+      setTimeout(show, 100);
+    }
   }
 
   search.addEventListener('input', () => {

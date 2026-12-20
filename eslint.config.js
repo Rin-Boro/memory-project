@@ -9,7 +9,7 @@ export default tseslint.config(
     files: ['src/viewer/*.js'],
     languageOptions: {
       globals: Object.fromEntries(
-        ['window', 'document', 'navigator', 'location', 'history', 'fetch', 'setTimeout', 'ResizeObserver', 'ForceGraph'].map((g) => [g, 'readonly']),
+        ['window', 'document', 'navigator', 'location', 'history', 'fetch', 'setTimeout', 'setInterval', 'clearInterval', 'ResizeObserver', 'ForceGraph'].map((g) => [g, 'readonly']),
       ),
     },
   },

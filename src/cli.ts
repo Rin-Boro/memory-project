@@ -5,7 +5,10 @@ import { cac } from 'cac';
 import pc from 'picocolors';
 import { count, detectLang, setLang, t, tw } from './i18n.js';
 import type { GraphNode } from './model.js';
+import { fences, installHook, uninstallHook } from './commands/fence.js';
 import { recap, saveVisit, type RecapResult } from './commands/recap.js';
+import { rejected } from './commands/rejected.js';
+import { seen } from './commands/seen.js';
 import { why, type WhyResult } from './commands/why.js';
 import { scan, type RepoSummary, type ScanResult } from './scan/index.js';
 import { exportHtml, openBrowser, serve } from './viewer/serve.js';
@@ -62,7 +65,7 @@ cli
   .option('--lang <lang>', 'en or ru')
   .action(async (dirs: string[], opts: { json?: boolean; lang?: string }) => {
     setLang(detectLang(opts.lang));
-    const res = await scan(dirsOf(dirs));
+    const res = await scan(dirsOf(dirs), { timeline: opts.json });
     if (opts.json) process.stdout.write(`${JSON.stringify(res.graph, null, 2)}\n`);
     else printSummary(res);
   });
@@ -75,7 +78,7 @@ cli
   .option('--lang <lang>', 'en or ru')
   .action(async (dirs: string[], opts: { export?: string; port: number; open: boolean; lang?: string }) => {
     setLang(detectLang(opts.lang));
-    const res = await scan(dirsOf(dirs));
+    const res = await scan(dirsOf(dirs), { timeline: true });
     printSummary(res);
     if (opts.export) {
       const file = resolve(opts.export);
@@ -256,6 +259,144 @@ cli
       else printRecap(r);
       // the next recap starts here, unless this one looked at a chosen window
       if (!opts.since) saveVisit(r.root);
+    } catch (err) {
+      console.error(pc.red(`\n  ${(err as Error).message}\n`));
+      process.exitCode = 1;
+    }
+  });
+
+cli
+  .command(
+    'check [...dirs]',
+    'Everything broken at once, for CI: expired TODOs, decisions whose assumptions no longer hold, links to nowhere',
+  )
+  .option('--all', 'Also list what is only worth a look')
+  .option('--lang <lang>', 'en or ru')
+  .action(async (dirs: string[], opts: { all?: boolean; lang?: string }) => {
+    setLang(detectLang(opts.lang));
+    const res = await scan(dirsOf(dirs));
+    const where = (n: GraphNode) => pc.dim(`${n.repo ? `${n.repo}/` : ''}${n.file ?? ''}${n.line ? `:${n.line}` : ''}`);
+    const bad = res.graph.nodes.filter((n) => n.status === 'bad');
+    const warn = res.graph.nodes.filter((n) => n.status === 'warn');
+    if (!bad.length)
+      console.log(`\n  ${pc.green('✓')} ${t('Nothing is broken.')}${warn.length ? pc.dim(` ${t('Worth a look')}: ${warn.length}`) : ''}\n`);
+    else {
+      console.log(`\n  ${pc.bold(t('Broken'))} ${pc.dim(`(${bad.length})`)}\n`);
+      for (const n of bad) console.log(`  ${pc.red('✗')} ${n.label}\n    ${where(n)}  ${pc.red(tw(n.why))}`);
+      console.log('');
+    }
+    if (opts.all && warn.length) {
+      console.log(`  ${pc.bold(t('Worth a look'))} ${pc.dim(`(${warn.length})`)}\n`);
+      for (const n of warn) console.log(`  ${pc.yellow('!')} ${n.label}\n    ${where(n)}  ${pc.dim(tw(n.why))}`);
+      console.log('');
+    }
+    if (bad.length) process.exitCode = 1;
+  });
+
+cli
+  .command('rejected [query]', 'What was tried and given up: rejected decisions, Rejected: trailers, reverted commits, abandoned branches')
+  .option('--dir <dir>', 'Project folder', { default: '.' })
+  .option('--json', 'Print the answer as JSON')
+  .option('--lang <lang>', 'en or ru')
+  .action(async (query: string | undefined, opts: { dir: string; json?: boolean; lang?: string }) => {
+    setLang(detectLang(opts.lang));
+    const items = await rejected(opts.dir, query);
+    if (opts.json) {
+      process.stdout.write(`${JSON.stringify(items, null, 2)}\n`);
+      return;
+    }
+    if (!items.length) {
+      console.log(`\n  ${query ? t('Nothing like that was tried before.') : t('Nothing rejected or abandoned found.')}\n`);
+      return;
+    }
+    console.log(`\n  ${pc.bold(t('Tried before'))}${query ? pc.dim(` · ${query}`) : ''}\n`);
+    for (const r of items) {
+      console.log(`  ${pc.yellow('↺')} ${r.title}  ${pc.dim([r.date, t(r.source), r.ref].filter(Boolean).join(' · '))}`);
+      if (r.why) console.log(`    ${pc.dim(r.why.split(/\r?\n/).filter(Boolean).slice(0, 3).join(' '))}`);
+    }
+    console.log('');
+  });
+
+async function stdin(): Promise<string> {
+  if (process.stdin.isTTY) return '';
+  let text = '';
+  process.stdin.setEncoding('utf8');
+  for await (const chunk of process.stdin) text += chunk;
+  return text;
+}
+
+cli
+  .command('seen [error]', 'Has this bug been fixed before? Pass the error, or pipe it: npm test 2>&1 | memory-project seen')
+  .option('--dir <dir>', 'Project folder', { default: '.' })
+  .option('--json', 'Print the answer as JSON')
+  .option('--lang <lang>', 'en or ru')
+  .action(async (error: string | undefined, opts: { dir: string; json?: boolean; lang?: string }) => {
+    setLang(detectLang(opts.lang));
+    const text = error ?? (await stdin());
+    if (!text.trim()) {
+      console.error(pc.red(`\n  ${t('Give the error text, or pipe it in.')}\n`));
+      process.exitCode = 1;
+      return;
+    }
+    const { signals, hits } = await seen(opts.dir, text);
+    if (opts.json) {
+      process.stdout.write(`${JSON.stringify({ signals, hits }, null, 2)}\n`);
+      return;
+    }
+    console.log(`\n  ${pc.dim(signals.message)}`);
+    if (!hits.length) {
+      console.log(`\n  ${t('Nothing like it in the history.')}\n`);
+      return;
+    }
+    console.log(`\n  ${pc.bold(t('Seen before'))}\n`);
+    for (const h of hits) {
+      const head =
+        h.kind === 'commit' ? `${pc.cyan(h.ref)} ${h.title}  ${pc.dim(`${h.date} · ${h.author}`)}` : `${h.title}  ${pc.dim(h.ref)}`;
+      console.log(`  ${head}`);
+      console.log(`    ${pc.dim(h.because.map(tw).join(' · '))}`);
+    }
+    console.log(pc.dim(`\n  ${t('A guess from matching words and files: open the commit before you trust it.')}\n`));
+  });
+
+cli
+  .command('fence [dir]', "Chesterton's fence: warn about WHY, HACK and @decision comments your changes delete")
+  .option('--staged', 'Look at what is staged (for the pre-commit hook) instead of all changes')
+  .option('--strict', 'Exit with code 1 when a fence comes down')
+  .option('--lang <lang>', 'en or ru')
+  .action(async (dir: string | undefined, opts: { staged?: boolean; strict?: boolean; lang?: string }) => {
+    setLang(detectLang(opts.lang));
+    try {
+      const found = await fences(dir ?? '.', { staged: opts.staged });
+      if (!found.length) return;
+      console.log(`\n  ${pc.yellow(t('These changes remove reasons someone wrote down:'))}\n`);
+      for (const f of found) {
+        const who = [f.author, f.date].filter(Boolean).join(', ');
+        console.log(`  ${pc.yellow(f.marker)} ${f.text}`);
+        console.log(
+          `    ${pc.dim(`${f.file}:${f.line}${who ? ` · ${who}` : ''}${f.fileDeleted ? ` · ${t('the file is deleted')}` : ''}`)}`,
+        );
+      }
+      console.log(pc.dim(`\n  ${t('Fine if the reason is gone. If not, keep the comment, or say why in the commit message.')}\n`));
+      if (opts.strict) process.exitCode = 1;
+    } catch (err) {
+      console.error(pc.red(`\n  ${(err as Error).message}\n`));
+      process.exitCode = 1;
+    }
+  });
+
+cli
+  .command('hook <action> [dir]', 'install or uninstall the pre-commit hook that runs fence')
+  .option('--strict', 'Block the commit instead of only warning')
+  .option('--lang <lang>', 'en or ru')
+  .action(async (action: string, dir: string | undefined, opts: { strict?: boolean; lang?: string }) => {
+    setLang(detectLang(opts.lang));
+    try {
+      if (action === 'install')
+        console.log(`\n  ${pc.green('✓')} ${t('Hook written to')} ${pc.cyan(await installHook(dir ?? '.', opts))}\n`);
+      else if (action === 'uninstall') {
+        const file = await uninstallHook(dir ?? '.');
+        console.log(`\n  ${file ? `${pc.green('✓')} ${t('Hook removed from')} ${pc.cyan(file)}` : t('No memory-project hook found.')}\n`);
+      } else throw new Error(`${action}? use install or uninstall`);
     } catch (err) {
       console.error(pc.red(`\n  ${(err as Error).message}\n`));
       process.exitCode = 1;

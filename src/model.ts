@@ -60,6 +60,10 @@ export interface GraphNode {
   // the reason behind a status, shown on the card
   why?: string;
   whyRu?: string;
+  // YYYY-MM-DD the node appeared, for the timeline
+  born?: string;
+  // a decision's checkable assumptions and how they stand
+  checks?: { text: string; ok: boolean | null; actual?: string }[];
   // personal data or a secret, for the data map
   sensitive?: 'pii' | 'secret';
   meta?: Record<string, string | number | boolean>;
