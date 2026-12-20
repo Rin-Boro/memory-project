@@ -108,6 +108,11 @@
     gravity: 6,
     selected: null,
     query: '',
+    // the overview: groups opened by a click (repo, folder, file, table ids)
+    expanded: new Set(),
+    // a question asked of the graph: { title, ids, edges? } shows only its answer
+    question: null,
+    pathFrom: null,
   };
   // a big repo opens on what the tool adds, not on a hairball of files
   const sourceFiles = nodes.filter((n) => n.kind === 'file').length;
@@ -122,9 +127,9 @@
   const graph = ForceGraph()(el)
     .backgroundColor('#16171b')
     .nodeId('id')
-    .nodeLabel((n) => `${n.label}${n.why ? `\n${whyOf(n)}` : ''}`)
+    .nodeLabel((n) => (n.kind === 'group' ? groupTip(n) : `${n.label}${n.why ? `\n${whyOf(n)}` : ''}`))
     .linkColor((l) => linkColor(l))
-    .linkWidth((l) => (isHot(l) ? 1.6 : 0.6))
+    .linkWidth((l) => (l.count ? 0.6 + Math.log2(l.count + 1) * 0.9 : isHot(l) ? 1.6 : 0.6))
     .linkDirectionalArrowLength((l) => (DIRECTED.has(l.kind) && l.kind !== 'imports' ? 3.5 : 0))
     .linkDirectionalArrowRelPos(1)
     .nodeCanvasObject(drawNode)
@@ -134,7 +139,7 @@
       ctx.arc(n.x, n.y, radius(n) + 2, 0, 2 * Math.PI);
       ctx.fill();
     })
-    .onNodeClick((n) => select(n.id))
+    .onNodeClick((n) => (n.kind === 'group' ? expand(n.id, n) : select(n.id)))
     .onBackgroundClick(() => select(null))
     .autoPauseRedraw(false)
     .cooldownTicks(300);
@@ -155,10 +160,53 @@
     return force;
   }
   graph.d3Force('gravity', gravity());
+  // folded groups are big circles; without this they sit on top of each other
+  function collide() {
+    let ns = [];
+    const force = () => {
+      const big = ns.filter((n) => n.kind === 'group');
+      for (let i = 0; i < big.length; i++)
+        for (let j = i + 1; j < big.length; j++) {
+          const a = big[i];
+          const b = big[j];
+          const dx = b.x - a.x || 0.1;
+          const dy = b.y - a.y || 0.1;
+          const d = Math.hypot(dx, dy);
+          const min = radius(a) + radius(b) + 24;
+          if (d >= min) continue;
+          const push = (min - d) / d / 2;
+          a.x -= dx * push;
+          a.y -= dy * push;
+          b.x += dx * push;
+          b.y += dy * push;
+        }
+    };
+    force.initialize = (n) => (ns = n);
+    return force;
+  }
+  graph.d3Force('collide', collide());
   graph.warmupTicks(80);
+  // fitting two circles to the screen would blow them up to the size of a wall
+  function fit(ms, pad = 40) {
+    const ns = graph.graphData().nodes.filter((n) => Number.isFinite(n.x));
+    if (!ns.length) return;
+    let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
+    for (const n of ns) {
+      const r = radius(n) + 6;
+      x0 = Math.min(x0, n.x - r);
+      y0 = Math.min(y0, n.y - r);
+      x1 = Math.max(x1, n.x + r);
+      y1 = Math.max(y1, n.y + r);
+    }
+    const w = Math.max(1, el.clientWidth - 2 * pad);
+    const h = Math.max(1, el.clientHeight - 2 * pad);
+    graph.centerAt((x0 + x1) / 2, (y0 + y1) / 2, ms);
+    graph.zoom(Math.min(2.5, w / (x1 - x0), h / (y1 - y0)), ms);
+  }
   new ResizeObserver(() => graph.width(el.clientWidth).height(el.clientHeight)).observe(el);
 
   function radius(n) {
+    if (n.kind === 'group') return Math.min(34, 5 + Math.sqrt(n.members) * 0.8);
     const base =
       { repo: 7, decision: 5, page: 5, model: 5, endpoint: 4, action: 4, service: 4.5, folder: 2.5, column: 2.2, field: 2.6, file: 2.2 }[
         n.kind
@@ -171,13 +219,70 @@
   const idOf = (x) => (typeof x === 'object' ? x.id : x);
   function linkColor(l) {
     if (state.selected) return isHot(l) ? 'rgba(74,168,255,0.85)' : 'rgba(120,125,140,0.08)';
+    if (l.cross) return 'rgba(45,212,191,0.8)';
+    if (l.count && ['calls', 'sends', 'writes', 'reads', 'stored-as'].includes(l.kind)) return 'rgba(45,212,191,0.35)';
     if (l.kind === 'stored-as' || l.kind === 'sends') return 'rgba(134,239,172,0.45)';
     if (l.kind === 'transition') return 'rgba(253,164,175,0.6)';
     if (l.kind === 'navigates') return 'rgba(52,211,153,0.35)';
     return 'rgba(140,146,160,0.22)';
   }
 
+  const GROUP_COLORS = {
+    repo: '#e5e7eb',
+    folder: '#6b7280',
+    file: '#9ca3af',
+    data: '#a78bfa',
+    model: '#a78bfa',
+    packages: '#64748b',
+    services: '#f59e0b',
+  };
+  function drawGroup(n, ctx, scale) {
+    const r = radius(n);
+    const dim = (state.selected && !hot.has(n.id)) || (state.query && !matches(n));
+    ctx.globalAlpha = dim ? 0.15 : 1;
+    const color = GROUP_COLORS[n.gkind] || (KINDS[n.gkind] || ['#9ca3af'])[0];
+    ctx.beginPath();
+    ctx.arc(n.x, n.y, r, 0, 2 * Math.PI);
+    ctx.fillStyle = `${color}33`;
+    ctx.fill();
+    ctx.lineWidth = 1.2 / Math.sqrt(scale);
+    ctx.strokeStyle = color;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(n.x, n.y, Math.max(2, r * 0.32), 0, 2 * Math.PI);
+    ctx.fillStyle = color;
+    ctx.fill();
+    // the worst thing inside shows on the outside
+    if (n.bad || n.warn) {
+      ctx.lineWidth = 2 / Math.sqrt(scale);
+      ctx.strokeStyle = n.bad ? '#ff5c5c' : '#ffb547';
+      ctx.beginPath();
+      ctx.arc(n.x, n.y, r + 2, 0, 2 * Math.PI);
+      ctx.stroke();
+    }
+    if (n.pii) {
+      ctx.lineWidth = 1.2 / Math.sqrt(scale);
+      ctx.strokeStyle = '#c084fc';
+      ctx.setLineDash([2, 1.5]);
+      ctx.beginPath();
+      ctx.arc(n.x, n.y, r + (n.bad || n.warn ? 4.5 : 2.5), 0, 2 * Math.PI);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    const big = n.gkind === 'repo' || n.gkind === 'data' || n.members > 40;
+    if (state.labels && !dim && (big || scale > 1.2 || hot.has(n.id))) {
+      const size = Math.max((n.gkind === 'repo' ? 12 : 9.5) / scale, 2.6);
+      ctx.font = `${n.gkind === 'repo' ? '600 ' : ''}${size}px system-ui, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'top';
+      ctx.fillStyle = 'rgba(214,216,222,0.95)';
+      ctx.fillText(`${n.label} · ${n.members}`, n.x, n.y + r + 2);
+    }
+    ctx.globalAlpha = 1;
+  }
+
   function drawNode(n, ctx, scale) {
+    if (n.kind === 'group') return drawGroup(n, ctx, scale);
     const r = radius(n);
     const dim = (state.selected && !hot.has(n.id)) || (state.query && !matches(n));
     ctx.globalAlpha = dim ? 0.15 : 1;
@@ -245,6 +350,276 @@
     return seen;
   }
 
+  // ---------- overview: the graph folded into repos, folders, files and tables ----------
+  const repoNodeOf = new Map(nodes.filter((n) => n.kind === 'repo').map((n) => [n.repo || '', n.id]));
+  const pre = (n) => (n.repo ? `${n.repo}:` : '');
+  const modelOf = new Map();
+  for (const l of links) if (l.kind === 'contains' && byId.get(l.source)?.kind === 'model') modelOf.set(l.target, l.source);
+  // reasons found in plain comments: thousands of them; counted on their file, not drawn
+  const quiet = (n) => n.kind === 'note' && n.meta?.marker === 'why';
+  const synthetic = new Map();
+  const parentsOf = new Map();
+  const chains = new Map();
+  const synth = (id, gkind, label, repo) => {
+    if (!synthetic.has(id)) synthetic.set(id, { gkind, label, repo });
+    return id;
+  };
+  function chainOf(n) {
+    if (chains.has(n.id)) return chains.get(n.id);
+    const repo = n.repo || '';
+    const out = [repoNodeOf.get(repo) || synth(`g:repo:${repo}`, 'repo', repo || data.name, repo)];
+    if (n.kind !== 'repo') {
+      if (n.layer === 'data' || n.layer === 'states') {
+        out.push(synth(`g:data:${repo}`, 'data', T('data', 'данные'), repo));
+        let model = n.kind === 'model' ? null : modelOf.get(n.id);
+        if (!model && n.kind === 'state') {
+          const m = `${pre(n)}model:${n.label.split('.')[0]}`;
+          if (byId.has(m)) model = m;
+        }
+        if (model) out.push(model);
+      } else if (n.kind === 'package') out.push(synth(`g:pkg:${repo}`, 'packages', T('packages', 'пакеты'), repo));
+      else if (n.file) {
+        const parts = n.file.split('/');
+        for (let i = 1; i < parts.length; i++) {
+          const dir = parts.slice(0, i).join('/');
+          const real = `${pre(n)}dir:${dir}`;
+          out.push(byId.has(real) ? real : synth(`g:dir:${repo}:${dir}`, 'folder', `${parts[i - 1]}/`, repo));
+        }
+        const file = `${pre(n)}file:${n.file}`;
+        if (n.kind !== 'folder' && n.kind !== 'file' && byId.has(file)) out.push(file);
+      } else out.push(synth(`g:ext:${repo}`, 'services', T('outside', 'снаружи'), repo));
+      if (out[out.length - 1] !== n.id) out.push(n.id);
+    }
+    out.forEach((id, i) => parentsOf.has(id) || parentsOf.set(id, out.slice(0, i)));
+    chains.set(n.id, out);
+    return out;
+  }
+  for (const n of nodes) chainOf(n);
+  // a group nobody opened is drawn as one circle; an opened one gives way to what's inside
+  function repOf(n) {
+    for (const id of chainOf(n)) if (!state.expanded.has(id)) return id;
+    return null;
+  }
+  const kidsOf = (id) => {
+    const kids = new Set();
+    for (const n of nodes) {
+      if (quiet(n)) continue;
+      const c = chainOf(n);
+      const i = c.indexOf(id);
+      if (i >= 0 && i < c.length - 1) kids.add(c[i + 1]);
+    }
+    return kids;
+  };
+  let repNow = new Map();
+  const groupObjs = new Map();
+  let expandAt = null;
+  function expand(id, from) {
+    if (!kidsOf(id).size) return select(id);
+    expandAt = from ? { x: from.x, y: from.y } : null;
+    // a folder holding one folder opens through to something worth seeing
+    let cur = id;
+    for (let guard = 0; guard < 20; guard++) {
+      state.expanded.add(cur);
+      const kids = [...kidsOf(cur)];
+      if (kids.length !== 1 || !kidsOf(kids[0]).size) break;
+      cur = kids[0];
+    }
+    refresh();
+  }
+  function collapse(id) {
+    const at = groupObjs.get(state.selected) || byId.get(state.selected);
+    expandAt = at && at.x !== undefined ? { x: at.x, y: at.y } : null;
+    for (const e of [...state.expanded]) if (e === id || (parentsOf.get(e) || []).includes(id)) state.expanded.delete(e);
+    select(null);
+    refresh();
+  }
+  function expandTo(id) {
+    const n = byId.get(id);
+    if (n) for (const a of chainOf(n).slice(0, -1)) state.expanded.add(a);
+  }
+  const labelOf = (id) => (byId.get(id) || synthetic.get(id) || { label: id }).label;
+  function groupTip(g) {
+    const kinds = Object.entries(g.kinds)
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 5)
+      .map(([k, v]) => `${v} ${((KINDS[k] || [0, k])[1] || k).toLowerCase()}`)
+      .join(', ');
+    const problems = [g.bad ? `${g.bad} ${T('broken', 'сломано')}` : '', g.warn ? `${g.warn} ${T('worth a look', 'стоит посмотреть')}` : '']
+      .filter(Boolean)
+      .join(', ');
+    return `${g.label}\n${kinds}${g.notes ? `\n${g.notes} ${T('reasons in comments', 'пояснений в комментариях')}` : ''}${problems ? `\n${problems}` : ''}\n${T('click to open', 'клик — раскрыть')}`;
+  }
+  function overviewData() {
+    const shown = (n) => state.layers.has(n.layer) && state.kinds.has(n.kind) && (!state.until || !n.born || n.born <= state.until);
+    repNow = new Map();
+    const stats = new Map();
+    const stat = (id) => {
+      if (!stats.has(id)) stats.set(id, { members: 0, bad: 0, warn: 0, pii: 0, notes: 0, kinds: {} });
+      return stats.get(id);
+    };
+    for (const n of nodes) {
+      if (!shown(n)) continue;
+      let r = repOf(n);
+      if (quiet(n)) {
+        // counted on the file it explains, or the group the file is folded into
+        const c = chainOf(n);
+        if (r === n.id || r === null) r = c[c.length - 2];
+        stat(r).notes++;
+        continue;
+      }
+      if (!r) continue;
+      repNow.set(n.id, r);
+      if (r === n.id) continue;
+      const st = stat(r);
+      st.members++;
+      st.kinds[n.kind] = (st.kinds[n.kind] || 0) + 1;
+      if (n.status === 'bad') st.bad++;
+      if (n.status === 'warn') st.warn++;
+      if (n.sensitive) st.pii++;
+    }
+    const shownIds = new Set(repNow.values());
+    const objs = [];
+    for (const id of shownIds) {
+      const st = stats.get(id);
+      if (st && st.members) {
+        const real = byId.get(id);
+        const meta = real ? { gkind: real.kind, label: real.label, repo: real.repo } : synthetic.get(id);
+        let g = groupObjs.get(id);
+        if (!g) groupObjs.set(id, (g = { id, kind: 'group' }));
+        const workspaceLabel =
+          repoNodeOf.size > 1 && meta.gkind === 'folder' && meta.repo
+            ? `${meta.repo}/${(real ? real.file : id.split(':').pop()) || meta.label}`
+            : meta.label;
+        Object.assign(g, st, { gkind: meta.gkind, label: workspaceLabel, repo: meta.repo });
+        objs.push(g);
+      } else objs.push(byId.get(id) || groupObjs.get(id));
+    }
+    const agg = new Map();
+    for (const l of links) {
+      if (l.kind === 'contains') continue;
+      const a = repNow.get(idOf(l.source));
+      const b = repNow.get(idOf(l.target));
+      if (!a || !b || a === b) continue;
+      const k = `${a}|${b}`;
+      let e = agg.get(k);
+      if (!e) agg.set(k, (e = { source: a, target: b, count: 0, kinds: {} }));
+      e.count++;
+      e.kinds[l.kind] = (e.kinds[l.kind] || 0) + 1;
+    }
+    const repoOf = (id) => (byId.get(id) || synthetic.get(id) || {}).repo;
+    const out = [...agg.values()].map((e) => {
+      // what the product does matters more than who imports whom
+      const kind =
+        ['calls', 'sends', 'writes', 'reads', 'stored-as', 'navigates', 'sets'].find((k) => e.kinds[k]) || Object.keys(e.kinds)[0];
+      return { ...e, kind, cross: repoOf(e.source) !== repoOf(e.target) && kind !== 'imports' };
+    });
+    let list = objs.filter(Boolean);
+    if (state.hideIsolated) {
+      const linked = new Set(out.flatMap((e) => [e.source, e.target]));
+      list = list.filter(
+        (o) => o.kind === 'group' || linked.has(o.id) || ['decision', 'rejected', 'question', 'todo', 'page'].includes(o.kind),
+      );
+    }
+    // what opens appears where it was folded, not in the middle of the screen
+    for (const o of list) {
+      if (o.x !== undefined) continue;
+      const c = byId.has(o.id) ? chainOf(byId.get(o.id)) : parentsOf.get(o.id) || [];
+      const from =
+        [...c]
+          .reverse()
+          .map((x) => groupObjs.get(x) || byId.get(x))
+          .find((x) => x && x.x !== undefined) || expandAt;
+      if (from) {
+        o.x = from.x + (Math.random() - 0.5) * 30;
+        o.y = from.y + (Math.random() - 0.5) * 30;
+      }
+    }
+    const ids = new Set(list.map((o) => o.id));
+    return { nodes: list, links: out.filter((e) => ids.has(e.source) && ids.has(e.target)), real: new Set(repNow.keys()) };
+  }
+
+  // ---------- questions: only the answer on screen ----------
+  // "a depends on b" for these: a imports b, a calls b, a writes b, a note is about b…
+  const DEP = new Set(['imports', 'calls', 'sends', 'reads', 'writes', 'uses', 'stored-as', 'has-field', 'sets', 'about', 'affects']);
+  const HUBS = new Set(['package', 'tag', 'repo', 'folder']);
+  function walk(id, forward) {
+    const seeds = [id, ...(adj.get(id) || []).filter((a) => a.edge.kind === 'contains' && a.out).map((a) => a.id)];
+    const depth = new Map(seeds.map((x) => [x, 0]));
+    let frontier = [...seeds];
+    while (frontier.length && depth.size < 400) {
+      const next = [];
+      for (const x of frontier) {
+        const d = depth.get(x);
+        if (d >= 6) continue;
+        for (const a of adj.get(x) || []) {
+          if (!DEP.has(a.edge.kind) || a.out !== forward || depth.has(a.id)) continue;
+          // a file imported everywhere would pull in the whole codebase
+          if (a.edge.kind === 'imports' && d >= 2) continue;
+          const m = byId.get(a.id);
+          if (!m || HUBS.has(m.kind) || quiet(m)) continue;
+          depth.set(a.id, d + 1);
+          next.push(a.id);
+        }
+      }
+      frontier = next;
+    }
+    return new Set(depth.keys());
+  }
+  function pathBetween(from, to) {
+    const prev = new Map([[from, null]]);
+    let frontier = [from];
+    while (frontier.length && !prev.has(to)) {
+      const next = [];
+      for (const x of frontier)
+        for (const a of adj.get(x) || []) {
+          if (prev.has(a.id)) continue;
+          const m = byId.get(a.id);
+          if (!m || (a.id !== to && (HUBS.has(m.kind) || quiet(m)))) continue;
+          prev.set(a.id, { from: x, edge: a.edge });
+          next.push(a.id);
+        }
+      frontier = next;
+    }
+    if (!prev.has(to)) return null;
+    const ids = new Set([to]);
+    const edges = new Set();
+    for (let x = to; prev.get(x); x = prev.get(x).from) {
+      ids.add(prev.get(x).from);
+      edges.add(prev.get(x).edge);
+    }
+    return { ids, edges };
+  }
+  const askBox = document.getElementById('ask');
+  function ask(kind, a, b) {
+    const name = (id) => `«${labelOf(id)}»`;
+    if (kind === 'path') {
+      const p = pathBetween(a, b);
+      state.question = p
+        ? { title: `${T('Path', 'Путь')}: ${name(a)} → ${name(b)}`, ids: p.ids, edges: p.edges }
+        : { title: `${T('No path between', 'Нет пути между')} ${name(a)} ${T('and', 'и')} ${name(b)}`, ids: new Set([a, b]) };
+    } else {
+      const ids = walk(a, kind === 'deps');
+      state.question = {
+        title: `${kind === 'deps' ? T('What it depends on', 'От чего зависит') : T('What depends on it', 'Что от этого зависит')}: ${name(a)}`,
+        ids,
+      };
+    }
+    state.question.hash = kind === 'path' ? `path=${encodeURIComponent(a)}|${encodeURIComponent(b)}` : `${kind}=${encodeURIComponent(a)}`;
+    history.replaceState(null, '', `#${state.question.hash}`);
+    document.getElementById('ask-title').textContent = `${state.question.title} · ${state.question.ids.size}`;
+    askBox.hidden = false;
+    state.pathFrom = null;
+    refresh();
+    setTimeout(() => fit(500, 60), 500);
+  }
+  document.getElementById('ask-close').addEventListener('click', () => {
+    state.question = null;
+    askBox.hidden = true;
+    history.replaceState(null, '', `#view=${state.preset || 'overview'}`);
+    refresh();
+    setTimeout(() => fit(500, 40), 500);
+  });
+
   function visibleSet() {
     const base = new Set(nodes.filter((n) => state.layers.has(n.layer) && state.kinds.has(n.kind)).map((n) => n.id));
     if (state.linkedFiles) {
@@ -286,6 +661,19 @@
   }
 
   function refresh() {
+    if (state.question) {
+      const q = state.question;
+      const qLinks = links.filter((l) => q.ids.has(idOf(l.source)) && q.ids.has(idOf(l.target)) && (!q.edges || q.edges.has(l)));
+      graph.graphData({ nodes: nodes.filter((n) => q.ids.has(n.id)), links: qLinks });
+      renderControls(q.ids);
+      return;
+    }
+    if (state.preset === 'overview') {
+      const d = overviewData();
+      graph.graphData({ nodes: d.nodes, links: d.links });
+      renderControls(d.real);
+      return;
+    }
     const ids = visibleSet();
     // a node that appears grows out of a neighbour already on screen, not out of the middle
     for (const id of ids) {
@@ -305,8 +693,11 @@
   }
 
   function select(id) {
+    if (id && state.pathFrom && id !== state.pathFrom) return ask('path', state.pathFrom, id);
     state.selected = id;
     hot = id ? neighborhood(id, state.depth) : new Set();
+    // folded neighbours light up as the groups that hold them
+    if (id && state.preset === 'overview' && !state.question) hot = new Set([...hot].map((x) => repNow.get(x) || x));
     renderCard();
     if (state.focus) refresh();
   }
@@ -326,6 +717,7 @@
     const vLayer = visibleBy('layer');
     const vKind = visibleBy('kind');
     presets = [
+      ['overview', T('Overview', 'Обзор'), Object.keys(LAYERS), false],
       ['all', T('All', 'Всё'), Object.keys(LAYERS), true],
       ['product', T('Product', 'Продукт'), ['product', 'data', 'states'], false],
       ['data', T('Data map', 'Карта данных'), ['data', 'product'], false],
@@ -335,6 +727,11 @@
     controls.innerHTML = `
       <h2>${T('View', 'Вид')}</h2>
       <div class="presets">${presets.map(([k, label]) => `<button data-preset="${k}">${label}</button>`).join('')}</div>
+      ${
+        state.preset === 'overview' && !state.question
+          ? `<div class="hint">${T('Click a circle to open it. Lines between repos are calls from one to another.', 'Клик по кругу раскрывает его. Линии между репозиториями — вызовы одного другим.')}</div>${state.expanded.size ? `<button data-collapse-all>${T('Fold everything', 'Свернуть всё')}</button>` : ''}`
+          : ''
+      }
       <h2>${T('Layers', 'Слои')}</h2>
       ${Object.entries(LAYERS)
         .filter(([l]) => layersHere.has(l))
@@ -393,6 +790,12 @@
       depth.nextElementSibling.textContent = depth.value;
       select(state.selected);
     });
+    controls.querySelector('[data-collapse-all]')?.addEventListener('click', () => {
+      state.expanded = new Set(initialExpanded);
+      select(null);
+      refresh();
+      setTimeout(() => fit(500, 40), 600);
+    });
     controls.querySelectorAll('[data-preset]').forEach((b) => {
       b.classList.toggle('on', b.dataset.preset === state.preset);
       b.addEventListener('click', () => applyPreset(b.dataset.preset));
@@ -403,14 +806,18 @@
     const p = presets.find((x) => x[0] === name);
     if (!p) return;
     state.preset = name;
+    if (state.question) {
+      state.question = null;
+      askBox.hidden = true;
+    }
     state.layers = new Set(p[2].filter((l) => layersHere.has(l)));
     state.kinds = new Set(Object.keys(KINDS).filter((k) => kindsHere.has(k)));
     // thousands of columns bury the flow; the data map is where they belong, one click away
     if (name === 'product' && nodes.filter((n) => n.kind === 'column').length > 400) state.kinds.delete('column');
     state.linkedFiles = p[3];
-    if (!/select=/.test(location.hash)) history.replaceState(null, '', `#view=${name}`);
+    if (!/(select|impact|deps|path)=/.test(location.hash)) history.replaceState(null, '', `#view=${name}`);
     refresh();
-    setTimeout(() => graph.zoomToFit(400, 40), 600);
+    setTimeout(() => fit(400, 40), 600);
   }
   const toggle = (set, v, on) => (on ? set.add(v) : set.delete(v));
 
@@ -429,8 +836,22 @@
     card.innerHTML = `
       <button id="close">✕</button>
       <h3>${esc(n.label)}</h3>
+      ${
+        state.preset === 'overview' && !state.question && chainOf(n).length > 1
+          ? `<div class="crumbs">${T('fold into', 'свернуть в')}: ${chainOf(n)
+              .slice(0, -1)
+              .filter((id) => state.expanded.has(id))
+              .map((id) => `<a data-fold="${esc(id)}">${esc(labelOf(id))}</a>`)
+              .join(' / ')}</div>`
+          : ''
+      }
       <div class="kind"><span class="dot" style="display:inline-block;background:${(KINDS[n.kind] || ['#999'])[0]}"></span> ${esc((KINDS[n.kind] || [0, n.kind])[1])} · ${esc(LAYERS[n.layer] || n.layer)}${n.repo ? ` · ${esc(n.repo)}` : ''}${n.sensitive ? ` · <span style="color:var(--${n.sensitive === 'pii' ? 'pii' : 'bad'})">${n.sensitive === 'pii' ? T('personal data', 'персональные данные') : T('secret', 'секрет')}</span>` : ''}</div>
       ${n.file ? `<div class="file">${esc(n.file)}${n.line ? `:${n.line}` : ''}</div>` : ''}
+      <div class="asks">
+        <button data-ask="impact">${T('What depends on it', 'Что от этого зависит')}</button>
+        <button data-ask="deps">${T('What it depends on', 'От чего зависит')}</button>
+        <button data-ask="path" class="${state.pathFrom === n.id ? 'on' : ''}">${state.pathFrom === n.id ? T('Now pick the other end…', 'Теперь выберите второй узел…') : T('Path to…', 'Путь до…')}</button>
+      </div>
       ${n.why ? `<div class="why ${n.status === 'bad' ? 'bad' : ''}">${esc(whyOf(n))}</div>` : ''}
       ${n.text && n.text !== n.label ? `<div class="text">${esc(n.text)}</div>` : ''}
       ${
@@ -457,10 +878,26 @@
       }
     `;
     card.querySelector('#close').addEventListener('click', () => select(null));
+    card.querySelectorAll('[data-fold]').forEach((a) => a.addEventListener('click', () => collapse(a.dataset.fold)));
+    card.querySelectorAll('[data-ask]').forEach((b) =>
+      b.addEventListener('click', () => {
+        if (b.dataset.ask !== 'path') return ask(b.dataset.ask, n.id);
+        state.pathFrom = state.pathFrom === n.id ? null : n.id;
+        renderCard();
+      }),
+    );
     card.querySelectorAll('li[data-id]').forEach((li) =>
       li.addEventListener('click', () => {
         const m = byId.get(li.dataset.id);
-        if (!visibleSet().has(m.id)) {
+        if (state.pathFrom) return select(m.id);
+        if (state.question && !state.question.ids.has(m.id)) {
+          state.question = null;
+          askBox.hidden = true;
+        }
+        if (state.preset === 'overview' && !state.question) {
+          expandTo(m.id);
+          refresh();
+        } else if (!state.question && !visibleSet().has(m.id)) {
           state.layers.add(m.layer);
           state.kinds.add(m.kind);
           refresh();
@@ -524,22 +961,64 @@
   });
   search.addEventListener('keydown', (e) => {
     if (e.key !== 'Enter' || !state.query) return;
+    // in the overview the match may be folded away: open the way to it
+    if (state.preset === 'overview' && !state.question) {
+      const order = ['repo', 'page', 'endpoint', 'model', 'decision', 'service', 'action', 'file', 'column', 'field'];
+      const real = nodes
+        .filter((n) => !quiet(n) && matches(n))
+        .sort((a, b) => (order.indexOf(a.kind) + 1 || 99) - (order.indexOf(b.kind) + 1 || 99))[0];
+      if (real) {
+        expandTo(real.id);
+        refresh();
+        if (state.pathFrom) return select(real.id);
+        setTimeout(() => {
+          select(real.id);
+          if (real.x !== undefined) {
+            graph.centerAt(real.x, real.y, 500);
+            graph.zoom(3, 500);
+          }
+        }, 700);
+        return;
+      }
+    }
     const hit = graph.graphData().nodes.find(matches);
     if (hit) {
+      if (hit.kind === 'group') return expand(hit.id, hit);
       select(hit.id);
       graph.centerAt(hit.x, hit.y, 500);
       graph.zoom(3, 500);
     }
   });
 
-  refresh();
+  // one repo opens on its folders; a workspace opens on its repos and the calls between them
+  const initialExpanded = repoNodeOf.size <= 1 ? [...repoNodeOf.values()] : [];
+  state.expanded = new Set(initialExpanded);
+  if (initialExpanded.length === 1) {
+    const kids = [...kidsOf(initialExpanded[0])];
+    if (kids.length === 1) state.expanded.add(kids[0]);
+  }
   const depth = /depth=(\d)/.exec(location.hash);
   if (depth) state.depth = Math.min(4, Math.max(1, Number(depth[1])));
   const fromHash = /view=([\w-]+)/.exec(location.hash);
-  if (fromHash) applyPreset(fromHash[1]);
-  else if (depth) refresh();
+  renderControls(new Set());
+  applyPreset(fromHash && presets.some((p) => p[0] === fromHash[1]) ? fromHash[1] : 'overview');
+  const asked = /(impact|deps|path)=([^&]+)/.exec(location.hash);
+  if (asked) {
+    const [a, b] = asked[2].split('|').map(decodeURIComponent);
+    if (byId.has(a) && (asked[1] !== 'path' || byId.has(b))) setTimeout(() => ask(asked[1], a, b), 200);
+  }
   const pick = /select=([^&]+)/.exec(location.hash);
-  if (pick && byId.has(decodeURIComponent(pick[1]))) setTimeout(() => select(decodeURIComponent(pick[1])), 300);
+  if (pick && byId.has(decodeURIComponent(pick[1]))) {
+    const id = decodeURIComponent(pick[1]);
+    if (state.preset === 'overview') {
+      expandTo(id);
+      refresh();
+    }
+    setTimeout(() => select(id), 300);
+  }
   window.__memoryGraph = graph;
-  setTimeout(() => graph.zoomToFit(600, 40), 1500);
+  setTimeout(() => fit(600, 40), 1500);
+  // the layout settles later on a big graph; frame it once more when it does
+  let framed = false;
+  graph.onEngineStop(() => framed || ((framed = true), fit(400, 40)));
 })();

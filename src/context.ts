@@ -77,7 +77,9 @@ export async function createContext(root: string): Promise<Context> {
     files = [...new Set(r.stdout.split('\0').filter(Boolean))].filter((f) => existsSync(join(root, f)));
   } else files = walk(root);
   files = files.filter((f) => !GENERATED.test(f) && !f.split('/').some((p) => SKIP_DIRS.has(p)));
-  return { root, name: pkg?.name ?? basename(root), pkg, deps, git, files, cache: new Map() };
+  // a name left over from a starter template says less than the folder it lives in
+  const starter = !pkg?.name || /^(vite[-_].*|my-app|app|react-app|next-app|nextjs|vite-project|project|template)$/i.test(pkg.name);
+  return { root, name: starter ? basename(root) : pkg!.name!, pkg, deps, git, files, cache: new Map() };
 }
 
 const MAX_READ = 1024 * 1024;

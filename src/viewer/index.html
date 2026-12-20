@@ -240,6 +240,46 @@
       .muted {
         color: var(--dim);
       }
+      [hidden] {
+        display: none !important;
+      }
+      #ask {
+        top: 12px;
+        left: 50%;
+        transform: translateX(-50%);
+        display: flex;
+        gap: 10px;
+        align-items: center;
+        padding: 6px 10px;
+        max-width: calc(100% - 900px);
+        min-width: 260px;
+        border-color: var(--accent);
+      }
+      #ask .title {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      #card .asks {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        margin: 8px 0 4px;
+      }
+      #card .crumbs {
+        font-size: 12px;
+        color: var(--dim);
+        margin-bottom: 4px;
+      }
+      #card .crumbs a {
+        color: var(--accent);
+        cursor: pointer;
+      }
+      .hint {
+        color: var(--dim);
+        font-size: 12px;
+        margin: 6px 0;
+      }
     </style>
   </head>
   <body>
@@ -250,6 +290,7 @@
     </div>
     <div id="controls" class="panel"></div>
     <div id="card" class="panel"></div>
+    <div id="ask" class="panel" hidden><span class="title" id="ask-title"></span><button id="ask-close">✕</button></div>
     <div id="timeline" class="panel" hidden>
       <button id="play">▶</button>
       <input id="until" type="range" min="0" value="0" />

@@ -121,8 +121,8 @@ export function fileNode(g: GraphBuilder, file: string) {
   g.edge('repo', child, 'contains');
 }
 
-export function addImports(g: GraphBuilder, ctx: Context, imports: Imports) {
-  g.node({ id: 'repo', kind: 'repo', layer: 'architecture', label: ctx.name, file: '' });
+export function addImports(g: GraphBuilder, ctx: Context, imports: Imports, repo?: string) {
+  g.node({ id: 'repo', kind: 'repo', layer: 'architecture', label: repo ?? ctx.name, file: '' });
   for (const file of sourceFiles(ctx)) fileNode(g, file);
   for (const [file, deps] of imports.local) for (const dep of deps) g.edge(`file:${file}`, `file:${dep}`, 'imports');
   for (const [file, pkgs] of imports.packages) {

@@ -75,6 +75,10 @@ assumes:
 
 ## The graph
 
+It opens folded: one circle per repo, with the calls between them. Click a circle to open it into folders, files and finally the things inside. A ring on a folded circle means something inside is broken or worth a look, a dashed purple one means personal data. The **All** view shows every node at once.
+
+Ask the graph from any node's card: **what depends on it** (who reads this table, who calls this endpoint), **what it depends on**, and **path to…** another node. Each answer has its own link, so it can be sent to someone: `#impact=<id>`, `#deps=<id>`, `#path=<a>|<b>`, `#select=<id>`.
+
 Five layers you switch on and off: architecture, knowledge, product, data, states. Click a node to see its file and line, why it's flagged, its assumptions, and everything it's connected to. The slider at the bottom replays the history: press play and watch the project grow from its first commit. `graph --export graph.html` saves one self-contained file to share.
 
 Several repos at once: `npx memory-project graph ../web ../api`, or the folder that holds them: `npx memory-project graph ~/code/acme` (folders starting with `_` or `.` are skipped; `memory-project.json` with `{ "repos": ["web", "api"] }` picks them by hand). Supabase functions that call each other's repos by name (`call("desk-contacts-search", …)`, `` `${FILES_API_URL}/files-analyse` ``) are linked too. A call the frontend makes is linked to the endpoint the other repo serves, and if they disagree on the body (the page sends `tier`, the API reads `plan`) both ends are flagged.

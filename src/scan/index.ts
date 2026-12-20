@@ -50,7 +50,7 @@ async function scanRepo(
   step('files');
   const g = new GraphBuilder(repo);
   const imports = scanImports(ctx);
-  addImports(g, ctx, imports);
+  addImports(g, ctx, imports, repo);
   step('imports');
 
   const comments = scanComments(ctx);
@@ -81,6 +81,7 @@ async function scanRepo(
   step('product');
   if (opts.timeline) await addBirthdays(g, ctx, git);
   if (opts.timeline) step('timeline');
+  ctx.cache.clear();
 
   const { nodes } = g.build();
   const count = (k: string) => nodes.filter((n) => n.kind === k).length;
@@ -151,15 +152,22 @@ export function expandRoots(roots: string[]): string[] {
   return roots.flatMap((root) => {
     const cfg = readJson<{ repos?: string[] }>(join(root, 'memory-project.json'));
     if (cfg?.repos?.length) return cfg.repos.map((r) => resolve(root, r));
-    if (existsSync(join(root, 'package.json')) || existsSync(join(root, '.git'))) return [root];
+    // a repo of its own, or a monorepo, is one project
+    if (existsSync(join(root, '.git'))) return [root];
+    const pkg = readJson<{ workspaces?: unknown }>(join(root, 'package.json'));
+    if (pkg?.workspaces) return [root];
     let subs: string[] = [];
     try {
       subs = readdirSync(root, { withFileTypes: true })
         .filter((d) => d.isDirectory() && !/^[_.]/.test(d.name) && d.name !== 'node_modules')
-        .map((d) => join(root, d.name))
-        .filter((d) => existsSync(join(d, 'package.json')) || existsSync(join(d, '.git')));
+        .map((d) => join(root, d.name));
     } catch {}
-    return subs.length > 1 ? subs : [root];
+    // a package.json next to the repos (scripts that start them all) doesn't make the folder a project
+    const repos = subs.filter((d) => existsSync(join(d, '.git')));
+    if (repos.length > 1) return repos;
+    if (pkg) return [root];
+    const projects = subs.filter((d) => existsSync(join(d, 'package.json')));
+    return projects.length > 1 ? projects : [root];
   });
 }
 
@@ -175,7 +183,10 @@ export async function scan(roots: string[], opts: ScanOptions = {}): Promise<Sca
     names.push(n);
   }
   const fnNames = new Set(abs.flatMap(functionNames));
-  const results = await Promise.all(abs.map((r, i) => scanRepo(r, workspace ? names[i] : undefined, { ...opts, fnNames })));
+  // one repo at a time: every parsed file of a big repo stays in memory until its scan ends,
+  // and two of them side by side ran Node out of heap
+  const results: Awaited<ReturnType<typeof scanRepo>>[] = [];
+  for (const [i, r] of abs.entries()) results.push(await scanRepo(r, workspace ? names[i] : undefined, { ...opts, fnNames }));
 
   const nodes: GraphNode[] = [];
   const edges: GraphEdge[] = [];
