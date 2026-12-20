@@ -7,6 +7,7 @@ import { scanDb, serviceUses, type DbOp } from './handlers.js';
 import { addLifecycle, statesFrom, type StateSet } from './lifecycle.js';
 import { sensitivity } from './pii.js';
 import { modelByClient, scanPrisma, type Schema } from './prisma.js';
+import { scanSql } from './sql.js';
 import { scanBodyReads, type BodyRead } from './reads.js';
 import { matchRoute, scanRoutes, type Route } from './routes.js';
 
@@ -16,20 +17,31 @@ export interface ProductScan {
   pages: number;
   endpoints: number;
   unmatched: Call[];
+  // calls by a function's name that no route here answers: maybe another repo of the workspace does
+  named: { from: string[]; call: Call }[];
 }
 
 const routeId = (r: Route) =>
   r.kind === 'page' ? `page:${r.path}` : r.kind === 'action' ? `action:${r.file}#${r.path}` : `endpoint:${r.method} ${r.path}`;
 const mentions = (text: string, name: string) => new RegExp(`\\b${name.replace(/[$]/g, '\\$')}\\b`).test(text);
 
-export function scanProduct(g: GraphBuilder, ctx: Context, imports: Imports): ProductScan {
-  const { routes, notes } = scanRoutes(ctx);
+export function scanProduct(g: GraphBuilder, ctx: Context, imports: Imports, fnNames: Set<string> = new Set()): ProductScan {
+  let t0 = Date.now();
+  const lap = (n: string) => {
+    if (process.env.MEMORY_PROJECT_DEBUG) console.error(`  product ${n} ${Date.now() - t0} ms`);
+    t0 = Date.now();
+  };
+  const { routes, notes } = scanRoutes(ctx, imports.resolve);
+  lap('routes');
   g.notes.push(...notes);
-  const calls = scanCalls(ctx);
+  const calls = scanCalls(ctx, fnNames);
+  lap('calls');
   const forms = scanForms(ctx);
   const navLinks = scanLinks(ctx);
   const db = scanDb(ctx);
-  const schema = scanPrisma(ctx);
+  lap('forms, links, db');
+  const schema = scanPrisma(ctx) ?? scanSql(ctx);
+  lap('schema');
   const states: StateSet[] = [];
 
   // data layer: tables and columns, with personal data marked
@@ -43,7 +55,7 @@ export function scanProduct(g: GraphBuilder, ctx: Context, imports: Imports): Pr
         kind: 'column',
         layer: 'data',
         label: `${m.name}.${c.name}`,
-        file: m.file,
+        file: c.file ?? m.file,
         line: c.line,
         sensitive: s,
         meta: { type: `${c.type}${c.list ? '[]' : ''}${c.optional ? '?' : ''}`, ...(c.default ? { default: c.default } : {}) },
@@ -122,6 +134,7 @@ export function scanProduct(g: GraphBuilder, ctx: Context, imports: Imports): Pr
     g.edge(from, `svc:${host}`, 'calls', c.method);
   };
 
+  lap('data layer, effects setup');
   const readsIn = new Map<string, BodyRead[]>();
   // the body keys a handler reads, when every read could be listed: what the contract with callers is
   const bodyKeys = (r: Route): string | undefined => {
@@ -152,6 +165,7 @@ export function scanProduct(g: GraphBuilder, ctx: Context, imports: Imports): Pr
     effects(r, id);
   }
 
+  lap('endpoints');
   // pages: what the user sees and fills in, and where it goes
   const unmatched: Call[] = [];
   const actions = routes.filter((r) => r.kind === 'action');
@@ -179,6 +193,7 @@ export function scanProduct(g: GraphBuilder, ctx: Context, imports: Imports): Pr
     for (const f of near) {
       for (const ff of forms.get(f) ?? []) addField(ff.name, ff.file, ff.line, ff.type);
       for (const c of calls.get(f) ?? []) {
+        if (c.byName) continue;
         if (/^https?:\/\//.test(c.url) && !c.url.includes('localhost')) {
           external(id, c);
           continue;
@@ -230,12 +245,43 @@ export function scanProduct(g: GraphBuilder, ctx: Context, imports: Imports): Pr
     }
   }
 
+  lap('pages');
+  // calls that only name a function: from the code that uses the helper they sit in
+  const named: ProductScan['named'] = [];
+  const near2 = new Map<string, Set<string>>();
+  const reach = (file: string) => {
+    if (!near2.has(file)) near2.set(file, new Set(reachable(imports, file, 2)));
+    return near2.get(file)!;
+  };
+  for (const [file, list] of calls) {
+    for (const c of list) {
+      if (!c.byName) continue;
+      let from = routes.filter((r) => r.kind !== 'page' && r.file === file).map(routeId);
+      if (!from.length)
+        from = routes
+          .filter((r) => r.kind !== 'page' && reach(r.file).has(file) && (!c.via || mentions(readText(ctx, r.file), c.via)))
+          .map(routeId);
+      if (!from.length) {
+        fileNode(g, file);
+        from = [`file:${file}`];
+      }
+      const own = matchRoute(routes, c.url, c.method);
+      if (own) for (const s of from) g.edge(s, routeId(own), 'calls', c.method);
+      else named.push({ from, call: c });
+    }
+  }
+
+  lap('named');
   addLifecycle(g, schema, states);
+  lap('lifecycle');
 
   const pages = routes.filter((r) => r.kind === 'page').length;
   const endpoints = routes.length - pages;
   if (!routes.length)
-    g.notes.push('product: no pages or endpoints found (looked for Next.js app/pages, Express, Fastify, Hono, Nest, server actions)');
-  if (!schema && db.size) g.notes.push('data: database calls found, but no Prisma schema; tables are shown by the names the code uses');
-  return { routes, schema, pages, endpoints, unmatched };
+    g.notes.push(
+      'product: no pages or endpoints found (looked for Next.js app/pages, React Router, Express, Fastify, Hono, Nest, server actions, Supabase functions)',
+    );
+  if (!schema && db.size)
+    g.notes.push('data: database calls found, but no Prisma schema or SQL migrations; tables are shown by the names the code uses');
+  return { routes, schema, pages, endpoints, unmatched, named };
 }

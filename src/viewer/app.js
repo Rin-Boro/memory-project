@@ -405,6 +405,8 @@
     state.preset = name;
     state.layers = new Set(p[2].filter((l) => layersHere.has(l)));
     state.kinds = new Set(Object.keys(KINDS).filter((k) => kindsHere.has(k)));
+    // thousands of columns bury the flow; the data map is where they belong, one click away
+    if (name === 'product' && nodes.filter((n) => n.kind === 'column').length > 400) state.kinds.delete('column');
     state.linkedFiles = p[3];
     if (!/select=/.test(location.hash)) history.replaceState(null, '', `#view=${name}`);
     refresh();

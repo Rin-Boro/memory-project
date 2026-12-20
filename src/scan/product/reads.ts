@@ -17,11 +17,35 @@ export interface BodyRead {
 const REQ = /^(req|request|ctx\.request|c\.req|event)$/;
 const PARSE = new Set(['parse', 'safeParse', 'parseAsync', 'safeParseAsync']);
 
+// await (req.json() as Body), req.json().catch(() => ({})), req.body ?? {}: all still the body
 function unwrap(e: ts.Node): ts.Node {
   let n = e;
-  while (n.parent && (ts.isAwaitExpression(n.parent) || ts.isParenthesizedExpression(n.parent) || ts.isAsExpression(n.parent)))
-    n = n.parent;
-  return n;
+  for (;;) {
+    const p = n.parent;
+    if (!p) return n;
+    if (
+      ts.isAwaitExpression(p) ||
+      ts.isParenthesizedExpression(p) ||
+      ts.isAsExpression(p) ||
+      ts.isNonNullExpression(p) ||
+      ts.isSatisfiesExpression(p)
+    )
+      n = p;
+    else if (
+      ts.isPropertyAccessExpression(p) &&
+      p.expression === n &&
+      ['catch', 'then', 'finally'].includes(p.name.text) &&
+      ts.isCallExpression(p.parent)
+    )
+      n = p.parent;
+    else if (
+      ts.isBinaryExpression(p) &&
+      p.left === n &&
+      [ts.SyntaxKind.QuestionQuestionToken, ts.SyntaxKind.BarBarToken].includes(p.operatorToken.kind)
+    )
+      n = p;
+    else return n;
+  }
 }
 
 // z.object({ a: …, b: … }) and z.object({…}).strict() etc.
@@ -124,11 +148,17 @@ function usesOf(
         schemas.has(p.expression.expression.getText(sf))
       )
         schemas.get(p.expression.expression.getText(sf))!.forEach((k) => keys.add(k));
-      // typeof body, if (!body): not a use of its contents
+      // typeof body, if (!body), body === null: not a use of its contents (body ?? {} passes it on, so it is)
       else if (
         ts.isTypeOfExpression(p) ||
         ts.isPrefixUnaryExpression(p) ||
-        (ts.isBinaryExpression(p) && p.operatorToken.kind !== ts.SyntaxKind.EqualsToken)
+        (ts.isBinaryExpression(p) &&
+          ![
+            ts.SyntaxKind.EqualsToken,
+            ts.SyntaxKind.QuestionQuestionToken,
+            ts.SyntaxKind.BarBarToken,
+            ts.SyntaxKind.AmpersandAmpersandToken,
+          ].includes(p.operatorToken.kind))
       ) {
         /* no keys */
       } else open = true;

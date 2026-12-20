@@ -77,7 +77,7 @@ assumes:
 
 Five layers you switch on and off: architecture, knowledge, product, data, states. Click a node to see its file and line, why it's flagged, its assumptions, and everything it's connected to. The slider at the bottom replays the history: press play and watch the project grow from its first commit. `graph --export graph.html` saves one self-contained file to share.
 
-Several repos at once: `npx memory-project graph ../web ../api`. A call the frontend makes is linked to the endpoint the other repo serves, and if they disagree on the body (the page sends `tier`, the API reads `plan`) both ends are flagged.
+Several repos at once: `npx memory-project graph ../web ../api`, or the folder that holds them: `npx memory-project graph ~/code/acme` (folders starting with `_` or `.` are skipped; `memory-project.json` with `{ "repos": ["web", "api"] }` picks them by hand). Supabase functions that call each other's repos by name (`call("desk-contacts-search", …)`, `` `${FILES_API_URL}/files-analyse` ``) are linked too. A call the frontend makes is linked to the endpoint the other repo serves, and if they disagree on the body (the page sends `tier`, the API reads `plan`) both ends are flagged.
 
 ## Rules for people and AI tools
 
@@ -95,7 +95,7 @@ The same rule written in two files becomes one. Two rules that say opposite thin
 
 `sync` writes between `<!-- memory-project:begin -->` and `<!-- memory-project:end -->` and never touches the rest of the file; rules already written there by hand aren't repeated. Accepted decisions from `docs/decisions` go in too, so an agent knows them before it starts.
 
-Several repos: `rules import ../web ../api --shared ../platform`. Rules every repo has become organisation rules in the shared repo; each repo points at it with `memory-project.json`: `{ "shared": "../platform" }`, and `sync` puts both levels together.
+Several repos: `rules import ../web ../api --shared ../platform`. Claude's memory for the folder above the repos (`--claude-memory`) counts as organisation rules too. Rules every repo has become organisation rules in the shared repo; each repo points at it with `memory-project.json`: `{ "shared": "../platform" }`, and `sync` puts both levels together.
 
 ## For AI agents
 
@@ -139,7 +139,7 @@ The action keeps one comment per pull request up to date and attaches the graph 
 
 ## Limits
 
-- Product analysis knows Next.js (app and pages router), Express, Fastify, Hono, Nest and server actions, plus Prisma and Supabase. Everything else is shown as code and comments only.
+- Product analysis knows Next.js (app and pages router), React Router, Express, Fastify, Hono, Nest, server actions and Supabase Edge Functions; data comes from a Prisma schema or SQL migrations. Everything else is shown as code and comments only.
 - Personal data is found by column names, never by reading data. Treat it as a list to check, not a verdict.
 - Python, Go and others: git history and decision records only, for now.
 

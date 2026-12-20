@@ -29,7 +29,9 @@ export function contractDrift(nodes: GraphNode[], edges: GraphEdge[]): string[] 
         f.status = 'warn';
         f.why = `${ep.label} doesn't read it`;
       }
-      for (const k of reads) if (!names.has(k)) missing.add(`${k} (${caller})`);
+      // a field the endpoint reads and this caller leaves out is usually optional; next to a field
+      // nobody reads it's the trace of a rename (tier on one side, plan on the other)
+      if (fields.some((f) => !reads.has(f.label))) for (const k of reads) if (!names.has(k)) missing.add(`${k} (${caller})`);
     }
     if (missing.size && ep.status !== 'bad') {
       ep.status = 'warn';

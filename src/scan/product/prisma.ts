@@ -9,6 +9,8 @@ export interface Column {
   // the model this field points at, for relations
   relation?: string;
   line: number;
+  // where the column was added, when that isn't the model's file (a later SQL migration)
+  file?: string;
 }
 
 export interface Model {

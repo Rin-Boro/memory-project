@@ -8,7 +8,24 @@ export interface Call {
   url: string;
   // keys of the body we could read: JSON.stringify({ name, email }) or axios.post(url, { … })
   fields: string[];
+  // a call that names a function only by its name: call("desk-contacts-search", …), `${base}/files-analyse`.
+  // Matched against the functions other repos of a workspace serve
+  byName?: boolean;
+  // the helper the call sits in (contactsSearch in desk = { contactsSearch: () => call(…) }), to tell which code uses it
+  via?: string;
 }
+
+function helperName(node: ts.Node): string | undefined {
+  for (let n: ts.Node | undefined = node.parent; n; n = n.parent) {
+    if ((ts.isPropertyAssignment(n) || ts.isMethodDeclaration(n) || ts.isFunctionDeclaration(n)) && n.name && ts.isIdentifier(n.name))
+      return n.name.text;
+    if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name)) return n.name.text;
+  }
+  return undefined;
+}
+
+// kebab-case with at least one dash, the way Supabase functions and most RPC endpoints are named
+const FN_NAME = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)+$/;
 
 const AXIOS_METHODS = new Set(['get', 'post', 'put', 'patch', 'delete', 'head']);
 const CLIENTS = /^(axios|api|http|client|ky|request|\$fetch|ofetch|instance)$/;
@@ -49,15 +66,48 @@ function bodyFields(body: ts.Expression | undefined, sf: ts.SourceFile): string[
   return keysOf(body);
 }
 
-export function scanCalls(ctx: Context): Map<string, Call[]> {
+export function scanCalls(ctx: Context, fnNames: Set<string> = new Set()): Map<string, Call[]> {
   const byFile = new Map<string, Call[]>();
   for (const file of sourceFiles(ctx)) {
     if (TEST_RE.test(file)) continue;
     const sf = parse(ctx, file);
     const calls: Call[] = [];
     const add = (node: ts.Node, method: string, url: string | undefined, fields: string[]) => {
+      // ${SUPABASE_URL}/functions/v1/send-invoice is the same call wherever the host comes from
+      const fn = url?.indexOf('/functions/v1/') ?? -1;
+      if (url && fn > 0) url = url.slice(fn);
+      // fetch(`${FILES_API_URL}/files-analyse`): the host is someone else's, the name is what we know
+      const tail = url?.startsWith(':param/') ? /^:param\/([a-z][a-z0-9]*(?:-[a-z0-9]+)+)$/.exec(url)?.[1] : undefined;
+      if (tail) {
+        if (!fnNames.has(tail)) return;
+        calls.push({
+          file,
+          line: lineOf(sf, node.getStart()),
+          method,
+          url: `/functions/v1/${tail}`,
+          fields,
+          byName: true,
+          via: helperName(node),
+        });
+        return;
+      }
       if (!url || !(url.startsWith('/') || /^https?:\/\//.test(url))) return;
-      calls.push({ file, line: lineOf(sf, node.getStart()), method, url, fields });
+      calls.push({ file, line: lineOf(sf, node.getStart()), method, url: url.replace(/[?#].*$/, ''), fields });
+    };
+    const named = (node: ts.Node, name: string, body: ts.Node | undefined) => {
+      // call("files-analyse", { method: "POST", body: JSON.stringify(x) }): the second argument is fetch options
+      if (body && ts.isObjectLiteralExpression(body) && ['method', 'headers', 'body'].some((k) => prop(body, k))) body = prop(body, 'body');
+      if (!fnNames.has(name)) return;
+      if (calls.some((c) => c.line === lineOf(sf, node.getStart()) && c.url.endsWith(`/${name}`))) return;
+      calls.push({
+        file,
+        line: lineOf(sf, node.getStart()),
+        method: 'POST',
+        url: `/functions/v1/${name}`,
+        fields: bodyFields(body as ts.Expression, sf),
+        byName: true,
+        via: helperName(node),
+      });
     };
     const visit = (node: ts.Node) => {
       if (ts.isCallExpression(node)) {
@@ -81,6 +131,23 @@ export function scanCalls(ctx: Context): Map<string, Call[]> {
           );
         } else if (ts.isIdentifier(callee) && callee.text === 'axios' && a0 && ts.isObjectLiteralExpression(a0)) {
           add(node, (literal(prop(a0, 'method')) ?? 'GET').toUpperCase(), urlOf(prop(a0, 'url')), bodyFields(prop(a0, 'data'), sf));
+        } else if (
+          ts.isPropertyAccessExpression(callee) &&
+          callee.name.text === 'invoke' &&
+          /functions$/.test(callee.expression.getText(sf))
+        ) {
+          // supabase.functions.invoke('send-invoice', { body: { … } })
+          const name = literal(a0);
+          if (name)
+            add(node, (literal(prop(a1, 'method')) ?? 'POST').toUpperCase(), `/functions/v1/${name}`, bodyFields(prop(a1, 'body'), sf));
+        } else if (a0) {
+          // a helper given the function's name, or a URL that ends in one
+          const name = literal(a0);
+          if (name && FN_NAME.test(name)) named(node, name, a1);
+          else if (ts.isTemplateExpression(a0)) {
+            const tail = /\/([a-z][a-z0-9]*(?:-[a-z0-9]+)+)$/.exec(a0.templateSpans.at(-1)?.literal.text ?? '')?.[1];
+            if (tail && !(urlOf(a0) ?? '').includes('/functions/v1/')) named(node, tail, prop(a1, 'body'));
+          }
         }
       }
       ts.forEachChild(node, visit);

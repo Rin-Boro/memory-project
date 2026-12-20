@@ -164,8 +164,8 @@ const RU_PATTERNS: [RegExp, string][] = [
   [/^(.+): @decision (.+) points at a decision that doesn't exist$/, '$1: @decision $2 указывает на решение, которого нет'],
   [/^product: no pages or endpoints found \(looked for (.+)\)$/, 'продукт: страниц и эндпоинтов не найдено (искали $1)'],
   [
-    /^data: database calls found, but no Prisma schema; tables are shown by the names the code uses$/,
-    'данные: запросы к базе есть, а схемы Prisma нет; таблицы показаны по именам из кода',
+    /^data: database calls found, but no Prisma schema or SQL migrations; tables are shown by the names the code uses$/,
+    'данные: запросы к базе есть, а схемы Prisma и SQL-миграций нет; таблицы показаны по именам из кода',
   ],
   [/^git: only the last (\d+) commits were read$/, 'git: прочитаны только последние $1 коммитов'],
   [/^python files found: (.+)$/, 'найдены файлы Python: пока читаются только история git, комментарии в JS/TS и решения'],

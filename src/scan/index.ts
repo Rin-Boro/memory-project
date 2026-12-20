@@ -1,6 +1,7 @@
 import { contractDrift } from './contracts.js';
-import { basename, resolve } from 'node:path';
-import { createContext, type Context } from '../context.js';
+import { existsSync, readdirSync } from 'node:fs';
+import { basename, join, resolve } from 'node:path';
+import { createContext, readJson, type Context } from '../context.js';
 import { toRu } from '../i18n.js';
 import { GraphBuilder, type GraphEdge, type GraphNode, type MemoryGraph } from '../model.js';
 import { addComments, scanComments } from './comments.js';
@@ -40,10 +41,17 @@ async function scanRepo(
   repo: string | undefined,
   opts: ScanOptions,
 ): Promise<{ g: GraphBuilder; ctx: Context; product: ProductScan; summary: RepoSummary }> {
+  let t = Date.now();
+  const step = (name: string) => {
+    debug(repo ?? root, name, t);
+    t = Date.now();
+  };
   const ctx = await createContext(root);
+  step('files');
   const g = new GraphBuilder(repo);
   const imports = scanImports(ctx);
   addImports(g, ctx, imports);
+  step('imports');
 
   const comments = scanComments(ctx);
   addComments(g, comments);
@@ -63,12 +71,16 @@ async function scanRepo(
     }
   }
 
+  step('comments, decisions');
   const git = await scanGit(ctx);
   if (git) addGit(g, ctx, git);
   if (git?.truncated) g.notes.push('git: only the last 3000 commits were read');
 
-  const product = scanProduct(g, ctx, imports);
+  step('git');
+  const product = scanProduct(g, ctx, imports, opts.fnNames ?? new Set(functionNames(root)));
+  step('product');
   if (opts.timeline) await addBirthdays(g, ctx, git);
+  if (opts.timeline) step('timeline');
 
   const { nodes } = g.build();
   const count = (k: string) => nodes.filter((n) => n.kind === k).length;
@@ -112,11 +124,48 @@ async function scanRepo(
 export interface ScanOptions {
   // dates for the timeline: one blame per file with notes, the slow part of a scan
   timeline?: boolean;
+  // Supabase function names served anywhere in the workspace: a call naming one is a call to it
+  fnNames?: Set<string>;
+}
+
+// where the time goes, on stderr: MEMORY_PROJECT_DEBUG=1
+const debug = process.env.MEMORY_PROJECT_DEBUG
+  ? (repo: string, step: string, t: number) => console.error(`${repo} ${step} ${Date.now() - t} ms`)
+  : () => {};
+
+function functionNames(root: string): string[] {
+  const dir = join(root, 'supabase', 'functions');
+  try {
+    return readdirSync(dir, { withFileTypes: true })
+      .filter((d) => d.isDirectory() && !/^[_.]/.test(d.name))
+      .map((d) => d.name);
+  } catch {
+    return [];
+  }
+}
+
+// A folder that isn't a project itself but holds several (a SaaS split into repos) is scanned as a
+// workspace of them. memory-project.json { "repos": ["web", "api"] } picks which; folders starting
+// with _ or . are copies and tools, left out unless named.
+export function expandRoots(roots: string[]): string[] {
+  return roots.flatMap((root) => {
+    const cfg = readJson<{ repos?: string[] }>(join(root, 'memory-project.json'));
+    if (cfg?.repos?.length) return cfg.repos.map((r) => resolve(root, r));
+    if (existsSync(join(root, 'package.json')) || existsSync(join(root, '.git'))) return [root];
+    let subs: string[] = [];
+    try {
+      subs = readdirSync(root, { withFileTypes: true })
+        .filter((d) => d.isDirectory() && !/^[_.]/.test(d.name) && d.name !== 'node_modules')
+        .map((d) => join(root, d.name))
+        .filter((d) => existsSync(join(d, 'package.json')) || existsSync(join(d, '.git')));
+    } catch {}
+    return subs.length > 1 ? subs : [root];
+  });
 }
 
 export async function scan(roots: string[], opts: ScanOptions = {}): Promise<ScanResult> {
   const started = Date.now();
-  const abs = roots.map((r) => resolve(r));
+  const abs = expandRoots(roots.map((r) => resolve(r)));
   const workspace = abs.length > 1;
   // repo names prefix node ids in a workspace; two folders called "api" get a number
   const names: string[] = [];
@@ -125,7 +174,8 @@ export async function scan(roots: string[], opts: ScanOptions = {}): Promise<Sca
     for (let i = 2; names.includes(n); i++) n = `${basename(r)}-${i}`;
     names.push(n);
   }
-  const results = await Promise.all(abs.map((r, i) => scanRepo(r, workspace ? names[i] : undefined, opts)));
+  const fnNames = new Set(abs.flatMap(functionNames));
+  const results = await Promise.all(abs.map((r, i) => scanRepo(r, workspace ? names[i] : undefined, { ...opts, fnNames })));
 
   const nodes: GraphNode[] = [];
   const edges: GraphEdge[] = [];
@@ -153,6 +203,37 @@ export async function scan(roots: string[], opts: ScanOptions = {}): Promise<Sca
           const node = byId.get(own);
           if (node) node.status = 'ok';
           if (node) node.why = `served by ${other.summary.name}`;
+          break;
+        }
+      }
+    }
+    // a function another repo serves, called by its name: gallysoft's helper → desk's desk-contacts-search
+    for (const r of results) {
+      for (const { from, call } of r.product.named) {
+        for (const other of results) {
+          if (other === r) continue;
+          const hit = matchRoute(other.product.routes, call.url, call.method);
+          if (!hit) continue;
+          const target = `${other.summary.name}:endpoint:${hit.method} ${hit.path}`;
+          if (!byId.has(target)) continue;
+          for (const s of from) edges.push({ source: `${r.summary.name}:${s}`, target, kind: 'calls', label: call.method });
+          for (const name of call.fields) {
+            const fid = `${r.summary.name}:field:${call.file}:${name}`;
+            if (!byId.has(fid)) {
+              const n: GraphNode = {
+                id: fid,
+                kind: 'field',
+                layer: 'product',
+                label: name,
+                file: call.file,
+                line: call.line,
+                repo: r.summary.name,
+              };
+              nodes.push(n);
+              byId.set(fid, n);
+            }
+            edges.push({ source: fid, target, kind: 'sends' });
+          }
           break;
         }
       }

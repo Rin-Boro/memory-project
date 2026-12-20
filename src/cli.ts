@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { readFileSync } from 'node:fs';
-import { basename, relative, resolve } from 'node:path';
+import { basename, dirname, relative, resolve } from 'node:path';
 import { cac } from 'cac';
 import pc from 'picocolors';
 import { count, detectLang, setLang, t, tw } from './i18n.js';
@@ -13,7 +13,19 @@ import { recap, saveVisit, type RecapResult } from './commands/recap.js';
 import { rejected } from './commands/rejected.js';
 import { seen } from './commands/seen.js';
 import { why, type WhyResult } from './commands/why.js';
-import { collectRules, loadRules, mergeRules, planImport, sharedDir, sync, TARGETS, writePlan, type Target } from './rules/store.js';
+import {
+  ALL,
+  collectRules,
+  loadRules,
+  memoryRules,
+  mergeRules,
+  planImport,
+  sharedDir,
+  sync,
+  TARGETS,
+  writePlan,
+  type Target,
+} from './rules/store.js';
 import type { Rule } from './rules/parse.js';
 import { scan, type RepoSummary, type ScanResult } from './scan/index.js';
 import { exportHtml, openBrowser, serve } from './viewer/serve.js';
@@ -508,7 +520,12 @@ cli
             names.set(name, root);
             byRepo.set(name, await collectRules(root, { claudeMemory: opts.claudeMemory }));
           }
+          // repos side by side in one folder: Claude's memory for that folder is about all of them
+          const parent = dirname(roots[0]);
+          const shared = opts.claudeMemory && roots.length > 1 && roots.every((r) => dirname(r) === parent) ? memoryRules(parent) : [];
+          if (shared.length) byRepo.set(ALL, shared);
           const { rules, conflicts } = mergeRules(byRepo, roots.length > 1);
+          for (const r of rules) if (r.repos.includes(ALL)) r.level = 'org';
           const found = [...byRepo.values()].reduce((n, r) => n + r.length, 0);
           if (!found) {
             console.log(`\n  ${t('No rules found: no CLAUDE.md, AGENTS.md, .cursor/rules or copilot instructions.')}\n`);

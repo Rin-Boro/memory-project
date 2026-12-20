@@ -7,6 +7,9 @@ import { negated, parseRules, similarity, type Rule } from './parse.js';
 
 export type Level = 'org' | 'repo';
 
+// the key for rules that come from no single repo (the folder above them)
+export const ALL = '*';
+
 export interface MergedRule {
   text: string;
   topic: string;
@@ -52,6 +55,27 @@ const MEMORY_TOPICS: Record<string, string> = {
   reference: 'References',
 };
 
+// Claude Code's memory for a folder: one fact per file; memories about the person stay out of the repo
+export function memoryRules(root: string): Rule[] {
+  const rules: Rule[] = [];
+  const dir = claudeMemoryDir(root);
+  for (const f of dir ? readdirSync(dir).filter((x) => x.endsWith('.md') && x !== 'MEMORY.md') : []) {
+    // one memory is one fact; memories about the person themselves stay out of the repo
+    const text = readFileSync(join(dir!, f), 'utf8');
+    const front = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text)?.[1] ?? '';
+    const type = /^\s*type:\s*(\w+)/m.exec(front)?.[1] ?? 'project';
+    if (type === 'user') continue;
+    const name = MEMORY_TOPICS[type] ?? 'Project context';
+    const body = text.replace(/^---[\s\S]*?---\r?\n/, '').trim();
+    const first = body
+      .split(/\r?\n\s*\r?\n/)[0]
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (first) rules.push({ text: first, topic: name, source: `claude-memory/${f}`, line: 1 });
+  }
+  return rules;
+}
+
 export async function collectRules(root: string, opts: { claudeMemory?: boolean } = {}): Promise<Rule[]> {
   const ctx = await createContext(root);
   const rules: Rule[] = [];
@@ -64,23 +88,7 @@ export async function collectRules(root: string, opts: { claudeMemory?: boolean 
     const named = /^\.(?:cursor\/rules|github\/instructions)\/(.+?)(?:\.instructions)?\.mdc?$/.exec(file)?.[1];
     for (const r of parseRules(text, file, kind[1](file))) rules.push(named && !r.topic ? { ...r, topic: named } : r);
   }
-  if (opts.claudeMemory) {
-    const dir = claudeMemoryDir(root);
-    for (const f of dir ? readdirSync(dir).filter((x) => x.endsWith('.md') && x !== 'MEMORY.md') : []) {
-      // one memory is one fact; memories about the person themselves stay out of the repo
-      const text = readFileSync(join(dir!, f), 'utf8');
-      const front = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text)?.[1] ?? '';
-      const type = /^\s*type:\s*(\w+)/m.exec(front)?.[1] ?? 'project';
-      if (type === 'user') continue;
-      const name = MEMORY_TOPICS[type] ?? 'Project context';
-      const body = text.replace(/^---[\s\S]*?---\r?\n/, '').trim();
-      const first = body
-        .split(/\r?\n\s*\r?\n/)[0]
-        .replace(/\s+/g, ' ')
-        .trim();
-      if (first) rules.push({ text: first, topic: name, source: `claude-memory/${f}`, line: 1 });
-    }
-  }
+  if (opts.claudeMemory) rules.push(...memoryRules(root));
   return rules;
 }
 
@@ -149,7 +157,8 @@ export function planImport(rules: MergedRule[], roots: Map<string, string>, shar
   };
   for (const r of rules) {
     if (r.level === 'org' && shared) put(shared, r);
-    else for (const repo of r.repos) put(roots.get(repo)!, r);
+    // an org rule with no shared repo goes to every repo; a repo we don't have a folder for is skipped
+    else for (const repo of r.level === 'org' ? [...roots.keys()] : r.repos) if (roots.has(repo)) put(roots.get(repo)!, r);
   }
   return [...out].map(([file, list]) => ({ file, content: renderRuleFile(list[0].topic, list[0].level, list) }));
 }

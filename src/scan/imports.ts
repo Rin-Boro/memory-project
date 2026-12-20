@@ -9,6 +9,8 @@ export interface Imports {
   local: Map<string, string[]>;
   // file → packages it imports (only the ones package.json declares)
   packages: Map<string, string[]>;
+  // a specifier written in one file → the project file it means, aliases included
+  resolve: (from: string, spec: string) => string | undefined;
 }
 
 // compiler options of the nearest tsconfig.json or jsconfig.json, for aliases like @/lib
@@ -73,10 +75,17 @@ export function scanImports(ctx: Context): Imports {
     const rel = relative(ctx.root, file);
     return (rel.startsWith('..') && real !== ctx.root ? relative(real, file) : rel).replace(/\\/g, '/');
   };
+  const resolve = (from: string, spec: string): string | undefined => {
+    const abs = join(ctx.root, from);
+    const hit = ts.resolveModuleName(spec, abs, optionsOf(abs), ts.sys, cache).resolvedModule;
+    if (!hit || hit.isExternalLibraryImport) return undefined;
+    let rel = fromRoot(hit.resolvedFileName);
+    if (!known.has(rel)) rel = rel.replace(/\.d\.(m|c)?ts$/, (_, k: string | undefined) => `.${k ?? ''}js`);
+    return known.has(rel) ? rel : undefined;
+  };
   const local = new Map<string, string[]>();
   const packages = new Map<string, string[]>();
   for (const file of files) {
-    const abs = join(ctx.root, file);
     const deps = new Set<string>();
     const pkgs = new Set<string>();
     for (const ref of ts.preProcessFile(readText(ctx, file), true, true).importedFiles) {
@@ -85,16 +94,13 @@ export function scanImports(ctx: Context): Imports {
         pkgs.add(pkg);
         continue;
       }
-      const hit = ts.resolveModuleName(ref.fileName, abs, optionsOf(abs), ts.sys, cache).resolvedModule;
-      if (!hit || hit.isExternalLibraryImport) continue;
-      let rel = fromRoot(hit.resolvedFileName);
-      if (!known.has(rel)) rel = rel.replace(/\.d\.(m|c)?ts$/, (_, k: string | undefined) => `.${k ?? ''}js`);
-      if (known.has(rel) && rel !== file) deps.add(rel);
+      const rel = resolve(file, ref.fileName);
+      if (rel && rel !== file) deps.add(rel);
     }
     local.set(file, [...deps]);
     packages.set(file, [...pkgs]);
   }
-  return { local, packages };
+  return { local, packages, resolve };
 }
 
 export function fileNode(g: GraphBuilder, file: string) {
