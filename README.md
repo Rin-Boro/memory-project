@@ -97,6 +97,46 @@ The same rule written in two files becomes one. Two rules that say opposite thin
 
 Several repos: `rules import ../web ../api --shared ../platform`. Rules every repo has become organisation rules in the shared repo; each repo points at it with `memory-project.json`: `{ "shared": "../platform" }`, and `sync` puts both levels together.
 
+## For AI agents
+
+`context` prints what to know before touching the project or one file: rules, decisions in force, what was tried and rejected, notes left in the code, what the code does for the product, personal data it touches, what's broken. Plain Markdown, ready for a prompt.
+
+```bash
+npx memory-project context                       # the whole project
+npx memory-project context src/api/orders.ts     # one file (or a folder, or file:line)
+```
+
+The same and more over MCP, so an agent asks by itself:
+
+```bash
+claude mcp add memory-project -- npx -y memory-project mcp
+```
+
+Tools: `context`, `why`, `search`, `rejected`, `seen`, `check`, `recap`. Nothing leaves the machine; no model is called.
+
+## Pull requests
+
+`diff` compares the branch with its merge base: decisions added or changed, what the branch breaks, WHY and HACK comments it deletes, columns with personal data it starts storing, new endpoints and pages, new TODOs, rule files it touches.
+
+```yaml
+# .github/workflows/memory.yml
+on: pull_request
+permissions: { contents: read, pull-requests: write }
+jobs:
+  memory:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: Rin-Boro/memory-project@master
+        with:
+          fail-on-broken: false # true: fail the job when the branch breaks something
+```
+
+The action keeps one comment per pull request up to date and attaches the graph as an artifact. Locally: `npx memory-project diff --base main`.
+
+[doctor-project](https://github.com/Rin-Boro/doctor-project) has a lighter `decisions` check of its own.
+
 ## Limits
 
 - Product analysis knows Next.js (app and pages router), Express, Fastify, Hono, Nest and server actions, plus Prisma and Supabase. Everything else is shown as code and comments only.

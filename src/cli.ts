@@ -5,6 +5,9 @@ import { cac } from 'cac';
 import pc from 'picocolors';
 import { count, detectLang, setLang, t, tw } from './i18n.js';
 import type { GraphNode } from './model.js';
+import { context } from './commands/context.js';
+import { diffMarkdown, graphDiff, isEmpty } from './commands/diff.js';
+import { serveMcp } from './mcp.js';
 import { fences, installHook, uninstallHook } from './commands/fence.js';
 import { recap, saveVisit, type RecapResult } from './commands/recap.js';
 import { rejected } from './commands/rejected.js';
@@ -403,6 +406,53 @@ cli
         const file = await uninstallHook(dir ?? '.');
         console.log(`\n  ${file ? `${pc.green('✓')} ${t('Hook removed from')} ${pc.cyan(file)}` : t('No memory-project hook found.')}\n`);
       } else throw new Error(`${action}? use install or uninstall`);
+    } catch (err) {
+      console.error(pc.red(`\n  ${(err as Error).message}\n`));
+      process.exitCode = 1;
+    }
+  });
+
+cli
+  .command(
+    'diff [dir]',
+    'What this branch changes in the project memory, for a pull request: decisions, broken things, product surface, personal data',
+  )
+  .option('--base <ref>', 'Branch to compare with (default: origin/main, origin/master, main or master)')
+  .option('--markdown', 'Print a pull request comment')
+  .option('--json', 'Print the answer as JSON')
+  .option('--fail-on-broken', 'Exit 1 when the branch breaks something')
+  .option('--lang <lang>', 'en or ru')
+  .action(
+    async (dir: string | undefined, opts: { base?: string; markdown?: boolean; json?: boolean; failOnBroken?: boolean; lang?: string }) => {
+      setLang(detectLang(opts.lang));
+      try {
+        const d = await graphDiff(dir ?? '.', opts);
+        if (opts.json) console.log(JSON.stringify(d, null, 2));
+        else if (opts.markdown) console.log(diffMarkdown(d));
+        else
+          console.log(
+            isEmpty(d) ? `\n  ${t('Nothing changed in the project memory.')}\n` : `\n${diffMarkdown(d).split('\n').slice(2).join('\n')}`,
+          );
+        if (opts.failOnBroken && (d.broken.length || d.contracts.length)) process.exitCode = 1;
+      } catch (err) {
+        console.error(pc.red(`\n  ${(err as Error).message}\n`));
+        process.exitCode = 1;
+      }
+    },
+  );
+
+cli
+  .command('mcp [dir]', 'MCP server over stdio for AI agents: claude mcp add memory-project -- npx -y memory-project mcp')
+  .action((dir: string | undefined) => serveMcp(dir ?? '.', version));
+
+cli
+  .command('context [target]', 'What to know before touching the project, a folder or a file, as Markdown for an AI agent or a new person')
+  .option('--dir <dir>', 'Project folder', { default: '.' })
+  .option('--shared <dir>', 'Repo that keeps rules shared by all projects')
+  .option('--lang <lang>', 'en or ru')
+  .action(async (target: string | undefined, opts: { dir: string; shared?: string }) => {
+    try {
+      console.log(await context(target, opts));
     } catch (err) {
       console.error(pc.red(`\n  ${(err as Error).message}\n`));
       process.exitCode = 1;

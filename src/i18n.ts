@@ -101,6 +101,7 @@ const RU: Record<string, string> = {
   'Edit them in docs/rules, then: memory-project rules sync': 'Правь их в docs/rules, потом: memory-project rules sync',
   'out of date': 'устарел',
   'up to date': 'актуален',
+  'Nothing changed in the project memory.': 'В памяти проекта ничего не изменилось.',
   'No memory-project hook found.': 'Хука memory-project не найдено.',
   'replaced by': 'заменено решением',
   'via anchor': 'по якорю @decision',

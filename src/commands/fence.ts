@@ -45,20 +45,22 @@ export function parseRemoved(diff: string): Omit<Fence, 'author' | 'date'>[] {
   return out.filter((f) => !added.has(f.text));
 }
 
-export async function fences(dir: string, opts: { staged?: boolean } = {}): Promise<Fence[]> {
+export async function fences(dir: string, opts: { staged?: boolean; base?: string } = {}): Promise<Fence[]> {
   const root = resolve(dir);
   const top = await run('git', ['rev-parse', '--show-toplevel'], { cwd: root });
   if (top.code !== 0) throw new Error(`${root} is not a git repository`);
   const gitRoot = top.stdout.trim();
   const args = opts.staged
     ? ['diff', '--cached', '-U0', '--no-color', '--no-ext-diff']
-    : ['diff', 'HEAD', '-U0', '--no-color', '--no-ext-diff'];
+    : ['diff', opts.base ?? 'HEAD', '-U0', '--no-color', '--no-ext-diff'];
   const diff = await run('git', args, { cwd: gitRoot, timeout: 60_000 });
   const found = parseRemoved(diff.stdout);
   // who put the fence up: blame the old line in the last commit
   await Promise.all(
     found.map(async (f) => {
-      const r = await run('git', ['blame', '-L', `${f.line},${f.line}`, '--porcelain', 'HEAD', '--', f.file], { cwd: gitRoot });
+      const r = await run('git', ['blame', '-L', `${f.line},${f.line}`, '--porcelain', opts.base ?? 'HEAD', '--', f.file], {
+        cwd: gitRoot,
+      });
       if (r.code !== 0) return;
       const author = /^author (.+)$/m.exec(r.stdout)?.[1];
       const time = Number(/^author-time (\d+)$/m.exec(r.stdout)?.[1]);

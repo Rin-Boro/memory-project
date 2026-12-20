@@ -97,6 +97,46 @@ npx memory-project rules sync --check           # для CI: ошибка, ес�
 
 Несколько репозиториев: `rules import ../web ../api --shared ../platform`. Правила, которые есть во всех репо, становятся правилами организации в общем репо; каждый репо ссылается на него через `memory-project.json`: `{ "shared": "../platform" }`, и `sync` складывает оба уровня вместе.
 
+## Для ИИ-агентов
+
+`context` печатает, что нужно знать, прежде чем трогать проект или один файл: правила, действующие решения, что пробовали и отвергли, заметки в коде, что код делает для продукта, какие персональные данные он трогает, что сломано. Обычный Markdown, можно сразу в промпт.
+
+```bash
+npx memory-project context                       # весь проект
+npx memory-project context src/api/orders.ts     # один файл (или папка, или файл:строка)
+```
+
+То же и больше через MCP, чтобы агент спрашивал сам:
+
+```bash
+claude mcp add memory-project -- npx -y memory-project mcp
+```
+
+Инструменты: `context`, `why`, `search`, `rejected`, `seen`, `check`, `recap`. Ничего не уходит с машины, никакая модель не вызывается.
+
+## Пулл-реквесты
+
+`diff` сравнивает ветку с её merge base: какие решения добавлены или изменены, что ветка ломает, какие комментарии WHY и HACK удаляет, какие колонки с персональными данными начинает хранить, новые эндпоинты и страницы, новые TODO, изменённые файлы правил.
+
+```yaml
+# .github/workflows/memory.yml
+on: pull_request
+permissions: { contents: read, pull-requests: write }
+jobs:
+  memory:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: Rin-Boro/memory-project@master
+        with:
+          fail-on-broken: false # true: валить job, если ветка что-то ломает
+```
+
+Action держит один обновляемый комментарий на пулл-реквест и прикладывает граф как артефакт. Локально: `npx memory-project diff --base main`.
+
+В [doctor-project](https://github.com/Rin-Boro/doctor-project) есть своя, облегчённая проверка `decisions`.
+
 ## Ограничения
 
 - Продуктовый анализ знает Next.js (app и pages router), Express, Fastify, Hono, Nest и server actions, а также Prisma и Supabase. Остальное показывается только как код и комментарии.

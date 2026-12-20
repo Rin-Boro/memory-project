@@ -40,7 +40,7 @@ export function parseTarget(arg: string): { path: string; line?: number } {
 
 // the project a file belongs to: the nearest package.json inside the repo, so a package of a monorepo
 // (or a fixture inside a repo) is read with its own dependencies and decisions
-async function projectRoot(path: string): Promise<string> {
+export async function projectRoot(path: string): Promise<string> {
   const start = existsSync(path) && statSync(path).isDirectory() ? path : dirname(path);
   const r = await run('git', ['rev-parse', '--show-toplevel'], { cwd: existsSync(start) ? start : process.cwd() });
   const top = r.code === 0 ? resolve(r.stdout.trim()) : undefined;
