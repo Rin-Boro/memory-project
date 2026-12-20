@@ -5,6 +5,8 @@ Project memory you don't have to write. It reads the code, the comments and the 
 ```bash
 npx memory-project              # what's in this project
 npx memory-project graph        # open the graph in the browser
+npx memory-project why src/cart.ts:42   # why is this line the way it is
+npx memory-project recap        # what changed since you were last here
 npx memory-project todo --check # fail when a TODO with a deadline has expired
 ```
 
@@ -32,6 +34,14 @@ A plain comment that gives a reason ("instead of toLocaleString, so the server a
 **Data.** Prisma models and columns, with personal data and secrets marked, and which field from which form is stored in which column. Status columns become little state machines, with a warning for values nothing ever sets.
 
 **History.** Who changed a file, how often, and when it was last touched.
+
+## Why is this line here
+
+`why src/cart.ts:42` puts together everything that explains one line: the commit that last changed it and the reason in its message (`Why:` trailer or body), every earlier change of that line, the WHY/HACK/TODO comments right above it, the decisions that apply (by `@decision`, `[[link]]`, `affects` globs or a `Decision:` trailer, and which decision replaced a superseded one), the page or endpoint the file is part of, and who knows the file best. Leave out the line number to ask about the whole file. `--json` for scripts and agents.
+
+## What changed while you were away
+
+`recap` counts from your last recap in this project (or two weeks back the first time): commits and authors, added, removed and upgraded dependencies, new decisions, things tried and reverted, WHY/HACK/TODO comments added since, TODOs that have come due, the files that changed most, branches with work not in yours, uncommitted files. `--since 2w` or `--since 2026-11-01` for a window of your own.
 
 ## The graph
 

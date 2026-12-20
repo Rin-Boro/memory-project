@@ -1,5 +1,6 @@
 import { basename, resolve } from 'node:path';
 import { createContext, type Context } from '../context.js';
+import { toRu } from '../i18n.js';
 import { GraphBuilder, type GraphEdge, type GraphNode, type MemoryGraph } from '../model.js';
 import { addComments, scanComments } from './comments.js';
 import { addDecisions, resolver, scanDecisions } from './decisions.js';
@@ -159,6 +160,7 @@ export async function scan(roots: string[]): Promise<ScanResult> {
     }
   }
 
+  for (const n of nodes) if (n.why && toRu(n.why) !== n.why) n.whyRu = toRu(n.why);
   return {
     graph: {
       name: workspace ? names.join(' + ') : results[0].summary.name,
@@ -167,6 +169,7 @@ export async function scan(roots: string[]): Promise<ScanResult> {
       nodes,
       edges,
       notes,
+      notesRu: notes.map(toRu),
     },
     repos: results.map((r) => r.summary),
     ms: Date.now() - started,

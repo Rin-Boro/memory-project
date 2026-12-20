@@ -125,3 +125,68 @@ export function addGit(g: GraphBuilder, ctx: Context, scan: GitScan) {
     }
   }
 }
+
+export interface LineChange {
+  hash: string;
+  author: string;
+  date: string;
+  subject: string;
+}
+
+export interface Blame extends LineChange {
+  uncommitted: boolean;
+  // the line as it is now
+  code: string;
+}
+
+// who last touched one line, and what the line says
+export async function blameLine(root: string, file: string, line: number): Promise<Blame | null> {
+  const r = await run('git', ['blame', '-L', `${line},${line}`, '--porcelain', '--', file], { cwd: root, timeout: 30_000 });
+  if (r.code !== 0) return null;
+  const lines = r.stdout.split(/\r?\n/);
+  const hash = lines[0]?.split(' ')[0] ?? '';
+  const field = (name: string) => lines.find((l) => l.startsWith(`${name} `))?.slice(name.length + 1) ?? '';
+  const time = Number(field('author-time'));
+  return {
+    hash,
+    author: field('author'),
+    date: time ? new Date(time * 1000).toISOString() : '',
+    subject: field('summary'),
+    uncommitted: /^0+$/.test(hash),
+    code: (lines.find((l) => l.startsWith('\t')) ?? '').slice(1),
+  };
+}
+
+// every commit that changed this line, newest first: the line's own story
+export async function lineHistory(root: string, file: string, line: number, max = 8): Promise<LineChange[]> {
+  const r = await run('git', ['log', `-L${line},${line}:${file}`, `-n${max}`, '-s', '--format=%x1e%H%x1f%an%x1f%aI%x1f%s'], {
+    cwd: root,
+    timeout: 30_000,
+  });
+  return r.code === 0 ? changes(r.stdout) : [];
+}
+
+export async function fileHistory(root: string, file: string, max = 8): Promise<LineChange[]> {
+  const r = await run('git', ['log', '--follow', `-n${max}`, '--format=%x1e%H%x1f%an%x1f%aI%x1f%s', '--', file], {
+    cwd: root,
+    timeout: 30_000,
+  });
+  return r.code === 0 ? changes(r.stdout) : [];
+}
+
+function changes(out: string): LineChange[] {
+  return out
+    .split('\x1e')
+    .map((c) => c.trim())
+    .filter(Boolean)
+    .map((c) => {
+      const [hash, author, date, subject] = c.split('\x1f');
+      return { hash, author, date, subject };
+    });
+}
+
+export async function commitBody(root: string, hash: string): Promise<{ body: string; trailers: Record<string, string[]> }> {
+  const r = await run('git', ['show', '-s', '--format=%x1e%H%x1f%an%x1f%aI%x1f%s%x1f%b%x1f', hash], { cwd: root });
+  const [c] = parseLog(r.stdout);
+  return { body: c?.body ?? '', trailers: c?.trailers ?? {} };
+}

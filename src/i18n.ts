@@ -42,8 +42,98 @@ const RU: Record<string, string> = {
   'Ctrl+C to stop': 'Ctrl+C — остановить',
   'No TODOs with a deadline or a condition.': 'TODO со сроком или условием нет.',
   'TODOs with a deadline or a condition': 'TODO со сроком или условием',
+  'Last change': 'Изменено',
+  'not committed yet': 'ещё не закоммичено',
+  'Line history': 'История строки',
+  'File history': 'История файла',
+  'newest first': 'новые сверху',
+  'Written here': 'Написано тут',
+  Decisions: 'Решения',
+  'Part of': 'Часть',
+  'Knows it best': 'Лучше знают',
+  'What changed': 'Что изменилось',
+  'since your last recap': 'с прошлого recap',
+  'in the last two weeks': 'за последние две недели',
+  since: 'с',
+  'No commits.': 'Коммитов нет.',
+  Dependencies: 'Зависимости',
+  major: 'мажорное обновление',
+  'Tried and taken back': 'Попробовали и откатили',
+  'New notes in the code': 'Новые заметки в коде',
+  'TODOs that are due': 'TODO, у которых подошёл срок',
+  'Changed most': 'Менялось чаще всего',
+  'Left unfinished': 'Осталось незаконченным',
+  branch: 'ветка',
+  'not committed': 'не закоммичено',
+  'replaced by': 'заменено решением',
+  'via anchor': 'по якорю @decision',
+  'via affects': 'по affects',
+  'via link': 'по ссылке',
+  'via commit': 'из коммита',
+  'Nothing explains this yet.': 'Пока ничего это не объясняет.',
+  'Add a WHY: comment above it, or a "Why:" line to the commit message.':
+    'Добавь комментарий WHY: над строкой или строку "Why:" в сообщение коммита.',
 };
+
+const RU_FORMS: Record<string, [string, string, string]> = {
+  commit: ['коммит', 'коммита', 'коммитов'],
+  day: ['день', 'дня', 'дней'],
+  file: ['файл', 'файла', 'файлов'],
+  author: ['автор', 'автора', 'авторов'],
+};
+
+// 1 коммит, 3 коммита, 5 коммитов; 1 commit, 3 commits
+export function count(n: number, word: string): string {
+  if (current === 'ru' && RU_FORMS[word]) {
+    const [one, few, many] = RU_FORMS[word];
+    const m10 = n % 10;
+    const m100 = n % 100;
+    return `${n} ${m10 === 1 && m100 !== 11 ? one : m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14) ? few : many}`;
+  }
+  return `${n} ${word}${n === 1 ? '' : 's'}`;
+}
 
 export function t(text: string): string {
   return current === 'ru' ? (RU[text] ?? text) : text;
+}
+
+// Reasons and limits are written in English by the scanners; these turn the known ones into Russian.
+const RU_PATTERNS: [RegExp, string][] = [
+  [/^expired on (.+)$/, 'срок истёк $1'],
+  [/^due in (\d+) d \((.+)\)$/, 'срок через $1 дн. ($2)'],
+  [/^due (.+)$/, 'срок $1'],
+  [/^(.+) is (.+) now, the condition "(.+)" is met$/, '$1 уже $2, условие «$3» выполнено'],
+  [/^waits for (\S+) (\S+) (\S+) \(now (.+)\)$/, 'ждёт $1 $2 $3 (сейчас $4)'],
+  [/^(.+) is not a dependency$/, '$1 нет в зависимостях'],
+  [/^waits for (.+), can't check offline$/, 'ждёт $1, без сети не проверить'],
+  [/^no route in this project answers this call$/, 'в проекте нет маршрута, который отвечает на этот вызов'],
+  [/^served by (.+)$/, 'обслуживает $1'],
+  [/^no code we can see sets this value$/, 'не найдено кода, который ставит это значение'],
+  [/^affects (.+), but no file matches any more$/, 'затрагивает $1, но таких файлов больше нет'],
+  [/^links to \[\[(.+)\]\], which doesn't exist$/, 'ссылается на [[$1]], а такого решения нет'],
+  [/^no schema found for it$/, 'схема для неё не найдена'],
+  [/^superseded$/, 'заменено'],
+  [/^deprecated$/, 'устарело'],
+  [/^(.+): @decision (.+) points at a decision that doesn't exist$/, '$1: @decision $2 указывает на решение, которого нет'],
+  [/^product: no pages or endpoints found \(looked for (.+)\)$/, 'продукт: страниц и эндпоинтов не найдено (искали $1)'],
+  [
+    /^data: database calls found, but no Prisma schema; tables are shown by the names the code uses$/,
+    'данные: запросы к базе есть, а схемы Prisma нет; таблицы показаны по именам из кода',
+  ],
+  [/^git: only the last (\d+) commits were read$/, 'git: прочитаны только последние $1 коммитов'],
+  [/^python files found: (.+)$/, 'найдены файлы Python: пока читаются только история git, комментарии в JS/TS и решения'],
+  [/^express: routers mounted with (.+) are shown without the prefix$/, 'express: роутеры, подключённые через $1, показаны без префикса'],
+];
+
+export function toRu(text: string): string {
+  // a workspace prefixes notes with the repo name
+  const repo = /^([\w.-]+): (?=product:|data:|git:|python|express:)/.exec(text);
+  const body = repo ? text.slice(repo[0].length) : text;
+  for (const [re, ru] of RU_PATTERNS) if (re.test(body)) return (repo ? repo[0] : '') + body.replace(re, ru);
+  return text;
+}
+
+// a reason in the reader's language
+export function tw(text: string | undefined): string {
+  return text === undefined ? '' : current === 'ru' ? toRu(text) : text;
 }

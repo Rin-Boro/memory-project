@@ -3,8 +3,10 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { cac } from 'cac';
 import pc from 'picocolors';
-import { detectLang, setLang, t } from './i18n.js';
+import { count, detectLang, setLang, t, tw } from './i18n.js';
 import type { GraphNode } from './model.js';
+import { recap, saveVisit, type RecapResult } from './commands/recap.js';
+import { why, type WhyResult } from './commands/why.js';
 import { scan, type RepoSummary, type ScanResult } from './scan/index.js';
 import { exportHtml, openBrowser, serve } from './viewer/serve.js';
 
@@ -44,7 +46,7 @@ function printSummary(res: ScanResult) {
   for (const r of res.repos) printRepo(r);
   if (res.graph.notes.length) {
     console.log(`\n  ${pc.dim(t('Not found / limits'))}`);
-    for (const n of res.graph.notes) console.log(`    ${pc.dim(`· ${n}`)}`);
+    for (const n of res.graph.notes) console.log(`    ${pc.dim(`· ${tw(n)}`)}`);
   }
   console.log(
     pc.dim(`\n  ${res.graph.nodes.length} nodes, ${res.graph.edges.length} edges · ${t('scanned in')} ${(res.ms / 1000).toFixed(1)} s\n`),
@@ -101,12 +103,163 @@ cli
       for (const n of todos.sort((a, b) => order[a.status ?? 'ok'] - order[b.status ?? 'ok'])) {
         const mark = n.status === 'bad' ? pc.red('✗') : n.status === 'warn' ? pc.yellow('!') : pc.dim('·');
         console.log(
-          `  ${mark} ${n.text}\n    ${pc.dim(`${n.repo ? `${n.repo}/` : ''}${n.file}:${n.line}`)}${n.why ? `  ${n.status === 'bad' ? pc.red(n.why) : pc.dim(n.why)}` : ''}`,
+          `  ${mark} ${n.text}\n    ${pc.dim(`${n.repo ? `${n.repo}/` : ''}${n.file}:${n.line}`)}${n.why ? `  ${n.status === 'bad' ? pc.red(tw(n.why)) : pc.dim(tw(n.why))}` : ''}`,
         );
       }
       console.log('');
     }
     if (opts.check && todos.some((n) => n.status === 'bad')) process.exitCode = 1;
+  });
+
+function printWhy(w: WhyResult) {
+  const dim = pc.dim;
+  const label = (s: string) => `  ${pc.bold(t(s).padEnd(14))}`;
+  const pad = ' '.repeat(16);
+  const day = (iso: string) => iso.slice(0, 10);
+  console.log(`\n  ${pc.cyan(`${w.file}${w.line ? `:${w.line}` : ''}`)}`);
+  if (w.code !== undefined) console.log(`    ${dim(w.code.trim() || '(empty line)')}`);
+  console.log('');
+  let told = false;
+  if (w.last) {
+    if (w.last.uncommitted) console.log(`${label('Last change')}${pc.yellow(t('not committed yet'))}`);
+    else {
+      console.log(`${label('Last change')}${w.last.hash.slice(0, 7)} · ${w.last.author} · ${day(w.last.date)} · ${w.last.subject}`);
+      for (const y of w.last.why) {
+        console.log(`${pad}${pc.green('Why:')} ${y}`);
+        told = true;
+      }
+      if (w.last.body) {
+        for (const l of w.last.body.split(/\r?\n/).filter(Boolean).slice(0, 4)) console.log(`${pad}${l}`);
+        told = true;
+      }
+    }
+  }
+  if (w.history.length > (w.last ? 1 : 0)) {
+    console.log(`${label(w.line ? 'Line history' : 'File history')}${dim(`${count(w.history.length, 'commit')}, ${t('newest first')}`)}`);
+    for (const h of w.history) console.log(`${pad}${dim(day(h.date))}  ${h.hash.slice(0, 7)}  ${h.subject}  ${dim(h.author)}`);
+  }
+  if (w.notes.length) {
+    told = true;
+    w.notes.forEach((n, i) => {
+      const color = n.status === 'bad' ? pc.red : n.status === 'warn' ? pc.yellow : (x: string) => x;
+      console.log(
+        `${i ? pad : label('Written here')}${color(`${n.marker === 'why' ? 'WHY' : n.marker} ${dim(`(${n.line})`)} ${n.text}`)}${n.why ? dim(`  ${tw(n.why)}`) : ''}`,
+      );
+    });
+  }
+  if (w.decisions.length) {
+    told = true;
+    w.decisions.forEach((d, i) => {
+      const status = d.status === 'accepted' ? '' : pc.yellow(` [${tw(d.status)}]`);
+      console.log(`${i ? pad : label('Decisions')}${d.title}${status}  ${dim(`${t(`via ${d.via}`)}${d.file ? ` · ${d.file}` : ''}`)}`);
+      if (d.supersededBy) console.log(`${pad}  ${pc.yellow(`${t('replaced by')}: ${d.supersededBy}`)}`);
+      if (d.text) console.log(`${pad}  ${dim(d.text.slice(0, 200))}`);
+    });
+  }
+  if (w.routes.length) console.log(`${label('Part of')}${w.routes.join(', ')}`);
+  if (w.owners.length)
+    console.log(
+      `${label('Knows it best')}${w.owners
+        .slice(0, 3)
+        .map((o) => `${o.author} ${dim(`(${o.commits})`)}`)
+        .join(', ')}`,
+    );
+  if (!told)
+    console.log(
+      `\n  ${pc.yellow(t('Nothing explains this yet.'))} ${dim(t('Add a WHY: comment above it, or a "Why:" line to the commit message.'))}`,
+    );
+  console.log('');
+}
+
+cli
+  .command('why <target>', 'Why is this line (or file) the way it is: src/cart.ts:42')
+  .option('--json', 'Print the answer as JSON')
+  .option('--lang <lang>', 'en or ru')
+  .action(async (target: string, opts: { json?: boolean; lang?: string }) => {
+    setLang(detectLang(opts.lang));
+    try {
+      const w = await why(target);
+      if (opts.json) process.stdout.write(`${JSON.stringify(w, null, 2)}\n`);
+      else printWhy(w);
+    } catch (err) {
+      console.error(pc.red(`\n  ${(err as Error).message}\n`));
+      process.exitCode = 1;
+    }
+  });
+
+function printRecap(r: RecapResult) {
+  const dim = pc.dim;
+  const day = (iso: string) => iso.slice(0, 10);
+  const days = Math.max(0, Math.round((Date.now() - new Date(r.since).getTime()) / 86400000));
+  const from =
+    r.sinceFrom === 'last visit'
+      ? `${t('since your last recap')} ${dim(`(${day(r.since)})`)}`
+      : r.sinceFrom === 'default'
+        ? t('in the last two weeks')
+        : `${t('since')} ${day(r.since)} ${dim(`(${count(days, 'day')})`)}`;
+  console.log(`\n  ${pc.bold(t('What changed'))} ${from}  ${dim(`· ${r.branch}`)}\n`);
+  const section = (title: string) => console.log(`  ${pc.bold(t(title))}`);
+  const item = (text: string) => console.log(`    ${text}`);
+  if (!r.commits) item(dim(t('No commits.')));
+  else item(`${count(r.commits, 'commit')} · ${r.authors.map((a) => `${a.author} ${dim(`(${a.commits})`)}`).join(', ')}`);
+
+  const { added, removed, changed } = r.deps;
+  if (added.length || removed.length || changed.length) {
+    section('Dependencies');
+    for (const d of added) item(`${pc.green('+')} ${d.name} ${dim(d.to ?? '')}`);
+    for (const d of removed) item(`${pc.red('−')} ${d.name} ${dim(d.from ?? '')}`);
+    for (const d of changed)
+      item(`${d.major ? pc.yellow('↑') : dim('↑')} ${d.name} ${dim(`${d.from} → ${d.to}`)}${d.major ? pc.yellow(` ${t('major')}`) : ''}`);
+  }
+  if (r.decisions.length) {
+    section('Decisions');
+    for (const d of r.decisions) item(`${d.title} ${dim(d.commit)}${d.why ? dim(` — ${d.why}`) : ''}`);
+  }
+  if (r.rejected.length) {
+    section('Tried and taken back');
+    for (const d of r.rejected) item(`${pc.yellow(d.title)} ${dim(d.commit)}${d.why ? dim(` — ${d.why.split(/\r?\n/)[0]}`) : ''}`);
+  }
+  if (r.newNotes.length) {
+    section('New notes in the code');
+    for (const n of r.newNotes.slice(0, 12))
+      item(`${n.marker === 'HACK' || n.marker === 'FIXME' ? pc.yellow(n.marker) : n.marker} ${n.text}  ${dim(n.file)}`);
+    if (r.newNotes.length > 12) item(dim(`+${r.newNotes.length - 12}`));
+  }
+  if (r.todos.expired.length || r.todos.soon.length) {
+    section('TODOs that are due');
+    for (const n of r.todos.expired) item(`${pc.red('✗')} ${n.text}  ${dim(`${n.file}:${n.line}`)}  ${pc.red(tw(n.why))}`);
+    for (const n of r.todos.soon) item(`${pc.yellow('!')} ${n.text}  ${dim(`${n.file}:${n.line}`)}  ${dim(tw(n.why))}`);
+  }
+  if (r.hot.length) {
+    section('Changed most');
+    for (const h of r.hot) item(`${h.file} ${dim(`(${h.commits})`)}`);
+  }
+  if (r.branches.length || r.uncommitted || r.stashes) {
+    section('Left unfinished');
+    for (const b of r.branches) item(`${t('branch')} ${pc.cyan(b.name)} ${dim(`${day(b.date)} · ${b.subject}`)}`);
+    if (r.uncommitted) item(`${count(r.uncommitted, 'file')} ${t('not committed')}`);
+    if (r.stashes) item(`${r.stashes} stash`);
+  }
+  console.log('');
+}
+
+cli
+  .command('recap [dir]', 'What changed since you were last here: commits, dependencies, decisions, due TODOs, unfinished work')
+  .option('--since <when>', 'From when: 14d, 2w, 3m or a date (default: your last recap here, or two weeks)')
+  .option('--json', 'Print the answer as JSON')
+  .option('--lang <lang>', 'en or ru')
+  .action(async (dir: string | undefined, opts: { since?: string; json?: boolean; lang?: string }) => {
+    setLang(detectLang(opts.lang));
+    try {
+      const r = await recap(dir ?? '.', { since: opts.since });
+      if (opts.json) process.stdout.write(`${JSON.stringify(r, null, 2)}\n`);
+      else printRecap(r);
+      // the next recap starts here, unless this one looked at a chosen window
+      if (!opts.since) saveVisit(r.root);
+    } catch (err) {
+      console.error(pc.red(`\n  ${(err as Error).message}\n`));
+      process.exitCode = 1;
+    }
   });
 
 cli.help();

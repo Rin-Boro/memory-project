@@ -74,6 +74,8 @@
   };
 
   const nodes = data.nodes;
+  const whyOf = (n) => (ru && n.whyRu) || n.why;
+  const notes = (ru && data.notesRu) || data.notes;
   const byId = new Map(nodes.map((n) => [n.id, n]));
   const links = data.edges.map((e) => ({ ...e }));
   const degree = new Map();
@@ -119,7 +121,7 @@
   const graph = ForceGraph()(el)
     .backgroundColor('#16171b')
     .nodeId('id')
-    .nodeLabel((n) => `${n.label}${n.why ? `\n${n.why}` : ''}`)
+    .nodeLabel((n) => `${n.label}${n.why ? `\n${whyOf(n)}` : ''}`)
     .linkColor((l) => linkColor(l))
     .linkWidth((l) => (isHot(l) ? 1.6 : 0.6))
     .linkDirectionalArrowLength((l) => (DIRECTED.has(l.kind) && l.kind !== 'imports' ? 3.5 : 0))
@@ -347,7 +349,7 @@
       <label class="row"><input type="checkbox" data-opt="focus" ${state.focus ? 'checked' : ''}/>${T('Focus on selection', 'Фокус на выделенном')}</label>
       <h2>${T('Legend', 'Обозначения')}</h2>
       <div class="muted"><span style="color:var(--bad)">●</span> ${T('broken or expired', 'сломано или просрочено')}<br/><span style="color:var(--warn)">●</span> ${T('worth a look', 'стоит посмотреть')}<br/><span style="color:var(--pii)">◌</span> ${T('personal data', 'персональные данные')} <span style="color:var(--bad)">◌</span> ${T('secret', 'секрет')}</div>
-      ${data.notes.length ? `<h2>${T('Not found / limits', 'Не найдено / ограничения')}</h2><div id="notes">${data.notes.map((n) => `<div>${esc(n)}</div>`).join('')}</div>` : ''}
+      ${notes.length ? `<h2>${T('Not found / limits', 'Не найдено / ограничения')}</h2><div id="notes">${notes.map((n) => `<div>${esc(n)}</div>`).join('')}</div>` : ''}
     `;
     controls
       .querySelectorAll('[data-layer]')
@@ -413,7 +415,7 @@
       <h3>${esc(n.label)}</h3>
       <div class="kind"><span class="dot" style="display:inline-block;background:${(KINDS[n.kind] || ['#999'])[0]}"></span> ${esc((KINDS[n.kind] || [0, n.kind])[1])} · ${esc(LAYERS[n.layer] || n.layer)}${n.repo ? ` · ${esc(n.repo)}` : ''}${n.sensitive ? ` · <span style="color:var(--${n.sensitive === 'pii' ? 'pii' : 'bad'})">${n.sensitive === 'pii' ? T('personal data', 'персональные данные') : T('secret', 'секрет')}</span>` : ''}</div>
       ${n.file ? `<div class="file">${esc(n.file)}${n.line ? `:${n.line}` : ''}</div>` : ''}
-      ${n.why ? `<div class="why ${n.status === 'bad' ? 'bad' : ''}">${esc(n.why)}</div>` : ''}
+      ${n.why ? `<div class="why ${n.status === 'bad' ? 'bad' : ''}">${esc(whyOf(n))}</div>` : ''}
       ${n.text && n.text !== n.label ? `<div class="text">${esc(n.text)}</div>` : ''}
       ${meta.length ? `<table>${meta.map(([k, v]) => `<tr><td>${esc(META[k] || k)}</td><td>${esc(v)}</td></tr>`).join('')}</table>` : ''}
       ${

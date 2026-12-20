@@ -29,7 +29,7 @@ export interface CommentScan {
 const MARKER = /^(WHY|DECISION|HACK|FIXME|XXX|TODO|\?)(?:\(([^)]*)\))?\s*:?\s*(.*)$/;
 // A plain comment that gives a reason is a WHY nobody tagged. Most real explanations look like this.
 const REASON =
-  /(?<!\p{L})(because|so that|so the|otherwise|to avoid|instead of|workaround|in order to|or else|else|needs?|can't|cannot|won't|doesn't|don't|isn't|wouldn't|would|never|must|only|breaks?|fails?|leaves|keeps|потому что|потому|чтобы|иначе|вместо|так как|т\.\s?к\.|из-за|без этого|не должн|нельзя|важно|обход|нужн\p{L}*|надо|никогда|должн\p{L}*|ломает|падает|только)(?!\p{L})/iu;
+  /(?<!\p{L})(because|so that|so the|otherwise|to avoid|instead of|workaround|in order to|or else|else|needs?|can't|cannot|won't|doesn't|don't|isn't|wouldn't|would|never|must|breaks?|fails?|leaves|keeps|потому что|потому|чтобы|иначе|вместо|так как|т\.\s?к\.|из-за|без этого|не должн|нельзя|важно|обход|нужн\p{L}*|надо|никогда|должн\p{L}*|ломает|падает)(?!\p{L})/iu;
 // commented-out code and tool directives are not explanations
 const NOT_PROSE =
   /^(eslint|prettier|@ts-|istanbul|c8|biome|tslint|#region|#endregion)|[;{}]\s*$|^\s*(const|let|var|import|export|return|if|for|await)\b/;
@@ -101,10 +101,10 @@ export function todoStatus(ctx: Context, args: string | undefined, today = new D
   return {};
 }
 
-export function scanComments(ctx: Context): CommentScan {
+export function scanComments(ctx: Context, only?: string[]): CommentScan {
   const out: CommentScan = { notes: [], links: [], anchors: [], flows: [] };
-  for (const file of sourceFiles(ctx)) {
-    if (TEST_RE.test(file)) continue;
+  for (const file of only ?? sourceFiles(ctx)) {
+    if (!only && TEST_RE.test(file)) continue;
     const sf = parse(ctx, file);
     let last: { note: Note; line: number } | null = null;
     // a run of plain comment lines, kept until we know whether it explains something

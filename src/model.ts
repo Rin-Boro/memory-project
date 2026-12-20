@@ -59,6 +59,7 @@ export interface GraphNode {
   status?: Status;
   // the reason behind a status, shown on the card
   why?: string;
+  whyRu?: string;
   // personal data or a secret, for the data map
   sensitive?: 'pii' | 'secret';
   meta?: Record<string, string | number | boolean>;
@@ -79,6 +80,7 @@ export interface MemoryGraph {
   edges: GraphEdge[];
   // what we looked for and could not find, said out loud instead of guessed
   notes: string[];
+  notesRu?: string[];
 }
 
 export class GraphBuilder {
