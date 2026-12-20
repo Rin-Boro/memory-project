@@ -1,3 +1,4 @@
+import { contractDrift } from './contracts.js';
 import { basename, resolve } from 'node:path';
 import { createContext, type Context } from '../context.js';
 import { toRu } from '../i18n.js';
@@ -168,6 +169,7 @@ export async function scan(roots: string[], opts: ScanOptions = {}): Promise<Sca
     }
   }
 
+  notes.push(...contractDrift(nodes, edges));
   for (const n of nodes) if (n.why && toRu(n.why) !== n.why) n.whyRu = toRu(n.why);
   return {
     graph: {

@@ -7,6 +7,7 @@ import { scanDb, serviceUses, type DbOp } from './handlers.js';
 import { addLifecycle, statesFrom, type StateSet } from './lifecycle.js';
 import { sensitivity } from './pii.js';
 import { modelByClient, scanPrisma, type Schema } from './prisma.js';
+import { scanBodyReads, type BodyRead } from './reads.js';
 import { matchRoute, scanRoutes, type Route } from './routes.js';
 
 export interface ProductScan {
@@ -121,9 +122,22 @@ export function scanProduct(g: GraphBuilder, ctx: Context, imports: Imports): Pr
     g.edge(from, `svc:${host}`, 'calls', c.method);
   };
 
+  const readsIn = new Map<string, BodyRead[]>();
+  // the body keys a handler reads, when every read could be listed: what the contract with callers is
+  const bodyKeys = (r: Route): string | undefined => {
+    if (r.kind !== 'endpoint' || ['GET', 'HEAD', 'OPTIONS'].includes(r.method ?? '')) return undefined;
+    if (!readsIn.has(r.file)) readsIn.set(r.file, scanBodyReads(ctx, r.file));
+    const mine = readsIn
+      .get(r.file)!
+      .filter((x) => (r.handler ? x.handler === r.handler : r.line && r.framework === 'express' ? x.routeLine === r.line : true));
+    if (!mine.length || mine.some((x) => x.open)) return undefined;
+    return [...new Set(mine.flatMap((x) => x.keys))].join(',');
+  };
+
   for (const r of routes) {
     if (r.kind === 'page') continue;
     const id = routeId(r);
+    const reads = bodyKeys(r);
     g.node({
       id,
       kind: r.kind === 'action' ? 'action' : 'endpoint',
@@ -131,7 +145,7 @@ export function scanProduct(g: GraphBuilder, ctx: Context, imports: Imports): Pr
       label: r.kind === 'action' ? `${r.path}()` : `${r.method} ${r.path}`,
       file: r.file,
       line: r.line,
-      meta: { framework: r.framework },
+      meta: { framework: r.framework, ...(reads ? { reads } : {}) },
     });
     fileNode(g, r.file);
     g.edge(id, `file:${r.file}`, 'about');

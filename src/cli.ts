@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { basename, relative, resolve } from 'node:path';
 import { cac } from 'cac';
 import pc from 'picocolors';
 import { count, detectLang, setLang, t, tw } from './i18n.js';
@@ -10,6 +10,8 @@ import { recap, saveVisit, type RecapResult } from './commands/recap.js';
 import { rejected } from './commands/rejected.js';
 import { seen } from './commands/seen.js';
 import { why, type WhyResult } from './commands/why.js';
+import { collectRules, loadRules, mergeRules, planImport, sharedDir, sync, TARGETS, writePlan, type Target } from './rules/store.js';
+import type { Rule } from './rules/parse.js';
 import { scan, type RepoSummary, type ScanResult } from './scan/index.js';
 import { exportHtml, openBrowser, serve } from './viewer/serve.js';
 
@@ -57,6 +59,10 @@ function printSummary(res: ScanResult) {
 }
 
 const dirsOf = (dirs: string[]) => (dirs.length ? dirs : ['.']);
+const shown = (file: string) => {
+  const rel = relative(process.cwd(), file);
+  return rel && !rel.startsWith('..') ? rel : file;
+};
 
 cli
   .command('[...dirs]', 'Scan a project (or several repos together) and print what was found')
@@ -402,6 +408,104 @@ cli
       process.exitCode = 1;
     }
   });
+
+cli
+  .command(
+    'rules [action] [...dirs]',
+    'Project rules for people and AI tools: list, import (from CLAUDE.md, AGENTS.md, .cursor/rules…), sync (write them back)',
+  )
+  .option('--shared <dir>', 'Repo that keeps rules shared by all projects')
+  .option('--claude-memory', "import: also read Claude Code's memory for this folder (~/.claude/projects/…/memory)")
+  .option('--dry', 'import: only show what would be written')
+  .option('--target <list>', `sync: where to write, comma separated: ${Object.keys(TARGETS).join(', ')}`)
+  .option('--check', 'sync: write nothing, exit 1 if the files are out of date (for CI)')
+  .option('--lang <lang>', 'en or ru')
+  .action(
+    async (
+      action: string | undefined,
+      dirs: string[],
+      opts: { shared?: string; claudeMemory?: boolean; dry?: boolean; target?: string; check?: boolean; lang?: string },
+    ) => {
+      setLang(detectLang(opts.lang));
+      try {
+        // `rules ../api` means list the rules there
+        if (action && !['list', 'import', 'sync'].includes(action)) {
+          dirs = [action, ...dirs];
+          action = 'list';
+        }
+        const roots = dirsOf(dirs).map((d) => resolve(d));
+        if (!action || action === 'list') {
+          const root = roots[0];
+          const rules = loadRules(root, sharedDir(root, opts.shared));
+          if (!rules.length) {
+            console.log(`\n  ${t('No rules in docs/rules yet. Start with: memory-project rules import')}\n`);
+            return;
+          }
+          let topic = '';
+          console.log('');
+          for (const r of rules) {
+            const head = `${r.topic}${r.level === 'org' ? ` ${pc.dim(`(${t('all projects')})`)}` : ''}`;
+            if (head !== topic) console.log(`  ${pc.bold(head)}`);
+            topic = head;
+            console.log(`    · ${r.applies ? pc.cyan(`${r.applies.join(', ')}: `) : ''}${r.text.split('\n')[0]}`);
+          }
+          console.log(pc.dim(`\n  ${rules.length} ${t('rules')}\n`));
+        } else if (action === 'import') {
+          const byRepo = new Map<string, Rule[]>();
+          const names = new Map<string, string>();
+          for (const root of roots) {
+            const name = basename(root);
+            names.set(name, root);
+            byRepo.set(name, await collectRules(root, { claudeMemory: opts.claudeMemory }));
+          }
+          const { rules, conflicts } = mergeRules(byRepo, roots.length > 1);
+          const found = [...byRepo.values()].reduce((n, r) => n + r.length, 0);
+          if (!found) {
+            console.log(`\n  ${t('No rules found: no CLAUDE.md, AGENTS.md, .cursor/rules or copilot instructions.')}\n`);
+            return;
+          }
+          const plan = planImport(rules, names, opts.shared && resolve(opts.shared));
+          console.log(
+            `\n  ${t('rules found')}: ${found}, ${t('after merging duplicates')}: ${rules.length}${rules.some((r) => r.level === 'org') ? `, ${t('shared by all repos')}: ${rules.filter((r) => r.level === 'org').length}` : ''}`,
+          );
+          for (const p of plan)
+            console.log(`    ${opts.dry ? '·' : pc.green('✓')} ${shown(p.file)}  ${pc.dim(`${p.content.split('\n- ').length - 1}`)}`);
+          if (rules.some((r) => r.level === 'org') && !opts.shared)
+            console.log(pc.dim(`\n  ${t('Rules every repo has were copied to each. Keep them in one place with --shared <dir>.')}`));
+          if (conflicts.length) {
+            console.log(`\n  ${pc.yellow(t('These rules contradict each other:'))}`);
+            for (const c of conflicts)
+              console.log(`    · ${c.a.text.split('\n')[0]} ${pc.dim(c.a.source)}\n      ${c.b.text.split('\n')[0]} ${pc.dim(c.b.source)}`);
+          }
+          if (!opts.dry) {
+            writePlan(plan);
+            console.log(pc.dim(`\n  ${t('Edit them in docs/rules, then: memory-project rules sync')}`));
+          }
+          console.log('');
+        } else if (action === 'sync') {
+          const targets = opts.target?.split(',').map((x) => x.trim()) as Target[] | undefined;
+          const bad = targets?.find((x) => !(x in TARGETS));
+          if (bad) throw new Error(`${bad}? use ${Object.keys(TARGETS).join(', ')}`);
+          let stale = false;
+          console.log('');
+          for (const root of roots) {
+            for (const r of await sync(root, { shared: opts.shared, targets, check: opts.check })) {
+              const file = shown(r.file);
+              if (r.changed) stale = true;
+              console.log(
+                `  ${r.changed ? (opts.check ? pc.red('✗') : pc.green('✓')) : pc.dim('=')} ${file}${r.changed ? (opts.check ? ` ${pc.red(t('out of date'))}` : '') : pc.dim(` ${t('up to date')}`)}`,
+              );
+            }
+          }
+          console.log('');
+          if (opts.check && stale) process.exitCode = 1;
+        } else throw new Error(`${action}? use list, import or sync`);
+      } catch (err) {
+        console.error(pc.red(`\n  ${(err as Error).message}\n`));
+        process.exitCode = 1;
+      }
+    },
+  );
 
 cli.help();
 cli.version(version);

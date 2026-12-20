@@ -10,6 +10,7 @@ npx memory-project recap        # what changed since you were last here
 npx memory-project seen "TypeError: …"  # has this bug been fixed before
 npx memory-project rejected graphql     # was this tried and given up
 npx memory-project check        # everything broken, for CI
+npx memory-project rules sync   # one set of rules for CLAUDE.md, AGENTS.md, Cursor, Copilot
 ```
 
 [Читать на русском](README.ru.md)
@@ -54,11 +55,11 @@ A decision rests on assumptions. Write them so they can be checked, and `check` 
 title: Zustand instead of Redux
 status: accepted
 assumes:
-  - "!redux"                    # the package is not used
-  - "react >= 19"               # a dependency's version
-  - "files src/store/** < 10"   # the store stays small
-  - "lines src/store/** < 2000"
-  - "fewer than 5 people work on the frontend"   # anything else: shown to check by hand
+  - '!redux' # the package is not used
+  - 'react >= 19' # a dependency's version
+  - 'files src/store/** < 10' # the store stays small
+  - 'lines src/store/** < 2000'
+  - 'fewer than 5 people work on the frontend' # anything else: shown to check by hand
 ---
 ```
 
@@ -76,7 +77,25 @@ assumes:
 
 Five layers you switch on and off: architecture, knowledge, product, data, states. Click a node to see its file and line, why it's flagged, its assumptions, and everything it's connected to. The slider at the bottom replays the history: press play and watch the project grow from its first commit. `graph --export graph.html` saves one self-contained file to share.
 
-Several repos at once: `npx memory-project graph ../web ../api`. A call the frontend makes is linked to the endpoint the other repo serves.
+Several repos at once: `npx memory-project graph ../web ../api`. A call the frontend makes is linked to the endpoint the other repo serves, and if they disagree on the body (the page sends `tier`, the API reads `plan`) both ends are flagged.
+
+## Rules for people and AI tools
+
+Rules usually end up scattered: a CLAUDE.md here, AGENTS.md there, `.cursor/rules`, copilot instructions, Claude's memory on one laptop. `rules` keeps them in one place, in the repo, as plain Markdown.
+
+```bash
+npx memory-project rules import                 # CLAUDE.md, AGENTS.md, .cursor/rules, .github/copilot-instructions.md → docs/rules
+npx memory-project rules import --claude-memory # plus Claude Code's memory for this folder
+npx memory-project rules                        # what's in docs/rules
+npx memory-project rules sync                   # write them back into the files each tool reads
+npx memory-project rules sync --check           # for CI: fail when those files are out of date
+```
+
+The same rule written in two files becomes one. Two rules that say opposite things are pointed out. A rule from a nested `api/CLAUDE.md` or a `.cursor/rules` file with `globs` keeps where it applies.
+
+`sync` writes between `<!-- memory-project:begin -->` and `<!-- memory-project:end -->` and never touches the rest of the file; rules already written there by hand aren't repeated. Accepted decisions from `docs/decisions` go in too, so an agent knows them before it starts.
+
+Several repos: `rules import ../web ../api --shared ../platform`. Rules every repo has become organisation rules in the shared repo; each repo points at it with `memory-project.json`: `{ "shared": "../platform" }`, and `sync` puts both levels together.
 
 ## Limits
 

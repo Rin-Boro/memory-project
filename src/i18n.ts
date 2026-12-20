@@ -86,6 +86,21 @@ const RU: Record<string, string> = {
     'Если причины больше нет — всё в порядке. Если есть — оставь комментарий или объясни в сообщении коммита.',
   'Hook written to': 'Хук записан в',
   'Hook removed from': 'Хук удалён из',
+  'No rules in docs/rules yet. Start with: memory-project rules import':
+    'В docs/rules пока нет правил. Начни с: memory-project rules import',
+  'all projects': 'все проекты',
+  rules: 'правил',
+  'No rules found: no CLAUDE.md, AGENTS.md, .cursor/rules or copilot instructions.':
+    'Правил не нашлось: нет CLAUDE.md, AGENTS.md, .cursor/rules и инструкций copilot.',
+  'rules found': 'найдено правил',
+  'after merging duplicates': 'после склейки повторов',
+  'shared by all repos': 'общих для всех репо',
+  'Rules every repo has were copied to each. Keep them in one place with --shared <dir>.':
+    'Правила, которые есть во всех репо, скопированы в каждое. Держи их в одном месте через --shared <папка>.',
+  'These rules contradict each other:': 'Эти правила противоречат друг другу:',
+  'Edit them in docs/rules, then: memory-project rules sync': 'Правь их в docs/rules, потом: memory-project rules sync',
+  'out of date': 'устарел',
+  'up to date': 'актуален',
   'No memory-project hook found.': 'Хука memory-project не найдено.',
   'replaced by': 'заменено решением',
   'via anchor': 'по якорю @decision',
@@ -153,6 +168,9 @@ const RU_PATTERNS: [RegExp, string][] = [
   ],
   [/^git: only the last (\d+) commits were read$/, 'git: прочитаны только последние $1 коммитов'],
   [/^python files found: (.+)$/, 'найдены файлы Python: пока читаются только история git, комментарии в JS/TS и решения'],
+  [/^contract: (.+) and its callers disagree on the body$/, 'контракт: $1 и вызывающий код расходятся в теле запроса'],
+  [/^(.+) doesn't read it$/, '$1 это поле не читает'],
+  [/^reads fields a caller doesn't send: (.+)$/, 'читает поля, которые вызывающий код не шлёт: $1'],
   [/^express: routers mounted with (.+) are shown without the prefix$/, 'express: роутеры, подключённые через $1, показаны без префикса'],
 ];
 

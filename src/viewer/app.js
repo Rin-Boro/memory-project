@@ -65,6 +65,7 @@
     type: T('type', 'тип'),
     default: T('default', 'по умолчанию'),
     framework: T('framework', 'фреймворк'),
+    reads: T('reads from body', 'читает из тела'),
     version: T('version', 'версия'),
     package: T('package', 'пакет'),
     marker: T('marker', 'метка'),
@@ -276,7 +277,9 @@
         }
       }
       ids = new Set(
-        [...ids].filter((x) => linked.has(x) || ['decision', 'rejected', 'question', 'todo', 'page'].includes(byId.get(x).kind) || x === state.selected),
+        [...ids].filter(
+          (x) => linked.has(x) || ['decision', 'rejected', 'question', 'todo', 'page'].includes(byId.get(x).kind) || x === state.selected,
+        ),
       );
     }
     return ids;
@@ -439,7 +442,7 @@
           : ''
       }
       ${n.file ? `<div class="muted" style="margin-top:6px;font-family:ui-monospace,Consolas,monospace;font-size:11px">npx memory-project why ${esc(n.file)}${n.line ? `:${n.line}` : ''}</div>` : ''}
-      ${meta.length ? `<table>${meta.map(([k, v]) => `<tr><td>${esc(META[k] || k)}</td><td>${esc(v)}</td></tr>`).join('')}</table>` : ''}
+      ${meta.length ? `<table>${meta.map(([k, v]) => `<tr><td>${esc(META[k] || k)}</td><td>${esc(k === 'reads' ? String(v).replace(/,/g, ', ') : v)}</td></tr>`).join('')}</table>` : ''}
       ${
         near.length
           ? `<h2>${T('Connections', 'Связи')} (${(adj.get(n.id) || []).length})</h2><ul>${near
